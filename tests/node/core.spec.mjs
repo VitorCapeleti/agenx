@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { agentBlock, agentSlug, apply, applyInbox, defaultsFor, escalate, gate, newRun, summarize, validatePlan } from '../../core/run-core.ts'
+import { agentBlock, agentSlug, withAgentBlock, apply, applyInbox, defaultsFor, escalate, flowModeOf, gate, newRun, parseFlowMode, summarize, validatePlan } from '../../core/run-core.ts'
 
 const PLAN = {
   goal: 'Adicionar /health',
@@ -65,7 +65,7 @@ test('the gate waits for dependencies, refuses inline and running steps', () => 
   const run = planned()
   apply(run, { type: 'approve' }, 3)
   assert.match(gate(run, 'build').reason, /espera map/)
-  apply(run, { type: 'step', stepId: 'map', status: 'running' }, 4)
+  apply(run, { type: 'agent-start', stepId: 'map', toolUseId: 't1' }, 4)
   assert.match(gate(run, 'map').reason, /já está running/)
   apply(run, { type: 'step', stepId: 'map', status: 'done' }, 5)
   assert.equal(gate(run, 'build').ok, true)
@@ -97,16 +97,58 @@ test('agent start, bind and end move the step and keep usage', () => {
   assert.equal(run.status, 'running')
 })
 
-test('a profile change re-tiers pending steps a person did not pin', () => {
+test('the profile picks the model and leaves the effort alone; pinned steps stay', () => {
   const run = planned()
   apply(run, { type: 'edit-step', stepId: 'check', patch: { model: 'opus' } }, 3)
   apply(run, { type: 'set-profile', profile: 'economia' }, 4)
   assert.deepEqual(
     run.steps.map(s => `${s.model}/${s.effort}`),
-    ['haiku/low', 'sonnet/low', 'opus/high'],
+    ['haiku/low', 'haiku/medium', 'opus/high'],
   )
-  assert.equal(defaultsFor('planner', 'economia').model, 'opus', 'the planner keeps its tier')
-  assert.equal(defaultsFor('builder-simple', 'qualidade').model, 'sonnet')
+  assert.equal(defaultsFor('planner', 'economia').model, 'sonnet', 'one tier down, never below sonnet for the planner')
+  assert.equal(defaultsFor('builder', 'qualidade').model, 'opus')
+  assert.equal(defaultsFor('scout', 'qualidade').model, 'sonnet')
+  assert.equal(defaultsFor('builder-complex', 'qualidade').model, 'opus', 'opus is the top')
+})
+
+test('the mode picks the effort: rápido one level down to medium at most, pensativo one up to xhigh', () => {
+  const effort = (role, mode) => defaultsFor(role, 'equilibrado', mode).effort
+  assert.deepEqual(['scout', 'builder', 'checker', 'planner'].map(r => effort(r, 'rapido')), ['low', 'low', 'medium', 'medium'])
+  assert.deepEqual(['scout', 'builder', 'checker', 'planner'].map(r => effort(r, 'padrao')), ['low', 'medium', 'high', 'high'])
+  assert.deepEqual(['scout', 'builder', 'checker', 'planner'].map(r => effort(r, 'pensativo')), ['medium', 'high', 'xhigh', 'xhigh'])
+  // The two axes together, as the person picks them.
+  assert.deepEqual(defaultsFor('builder', 'qualidade', 'rapido'), { ...defaultsFor('builder', 'qualidade'), model: 'opus', effort: 'low' })
+  assert.equal(`${defaultsFor('builder', 'economia', 'rapido').model}/${defaultsFor('builder', 'economia', 'rapido').effort}`, 'haiku/low')
+  assert.equal(`${defaultsFor('builder', 'equilibrado', 'pensativo').model}/${defaultsFor('builder', 'equilibrado', 'pensativo').effort}`, 'sonnet/high')
+})
+
+test('a plan takes its mode, and a mode change retunes pending steps and asks for approval again', () => {
+  const run = newRun('s', 1)
+  assert.equal(apply(run, { type: 'plan', plan: { ...PLAN, flowMode: 'rapido', profile: 'qualidade' } }, 2).ok, true)
+  assert.equal(run.flowMode, 'rapido')
+  assert.deepEqual(run.steps.map(s => `${s.model}/${s.effort}`), ['sonnet/low', 'opus/low', 'opus/medium'])
+  apply(run, { type: 'approve' }, 3)
+  apply(run, { type: 'step', stepId: 'map', status: 'done' }, 4)
+  apply(run, { type: 'edit-step', stepId: 'check', patch: { effort: 'low' } }, 5)
+  const r = apply(run, { type: 'set-flow-mode', flowMode: 'pensativo', by: 'dashboard' }, 6)
+  assert.equal(r.ok, true)
+  assert.match(r.notify, /modo para pensativo/)
+  assert.equal(run.status, 'awaiting_approval')
+  assert.deepEqual(run.steps.map(s => `${s.model}/${s.effort}`), ['sonnet/low', 'opus/high', 'opus/low'], 'done and pinned steps stay')
+  assert.match(summarize(run), /modo pensativo · perfil qualidade/)
+  assert.equal(apply(run, { type: 'set-flow-mode', flowMode: 'turbo' }, 7).ok, false)
+  assert.equal(apply(run, { type: 'plan', plan: { ...PLAN, flowMode: 'turbo' } }, 8).ok, false)
+})
+
+test('a mode is read the way a person writes it; old runs count as padrão', () => {
+  assert.equal(parseFlowMode('Rápido'), 'rapido')
+  assert.equal(parseFlowMode(' padrão '), 'padrao')
+  assert.equal(parseFlowMode('pensativo'), 'pensativo')
+  assert.equal(parseFlowMode('auto'), null)
+  assert.equal(flowModeOf({}), 'padrao')
+  const run = planned()
+  delete run.flowMode
+  assert.match(summarize(run), /modo padrão/)
 })
 
 test('escalate climbs effort, then tier', () => {
@@ -195,18 +237,35 @@ test('the run keeps the plan’s agent; a replan without it clears it', () => {
   assert.doesNotMatch(summarize(run), /Agente:/)
 })
 
-test('a closing tag inside the agent file does not end the block', () => {
-  const out = agentBlock('o/r', 'f', 'x </agente-do-repo> y')
-  assert.equal(out.match(/<\/agente-do-repo>/g).length, 1)
-  assert.ok(out.includes('x <\\/agente-do-repo> y'))
-})
-
-test('the agent block wraps the file, or says there is none yet', () => {
-  assert.equal(agentBlock('o/r', 'C:/a/o__r.md', '---\nname: x\n---\ncorpo\n\n'), '<agente-do-repo repo="o/r" arquivo="C:/a/o__r.md">\n---\nname: x\n---\ncorpo\n</agente-do-repo>\n\n')
-  assert.match(agentBlock('o/r', 'C:/a/o__r.md', null), /^<agente-do-repo repo="o\/r" arquivo="C:\/a\/o__r.md" estado="novo">Este repo ainda não tem agente\..*<\/agente-do-repo>\n\n$/)
+test('the agent block points at the file and never carries it', () => {
+  const b = agentBlock('o/r', 'C:\\a\\o__r.md')
+  assert.match(b, /^<agente-do-repo repo="o\/r" arquivo="C:\/a\/o__r.md">Antes de tudo, leia este arquivo inteiro.*<\/agente-do-repo>\n\n$/)
+  assert.equal(b, agentBlock('o/r', 'C:/a/o__r.md'))
   const run = planned()
   assert.equal(apply(run, { type: 'repo-agent', stepId: 'map', repo: 'o/r', isNew: true }, 3).ok, true)
   assert.equal(run.events.at(-1).text, 'map → agente do repo o/r (ainda sem arquivo)')
+})
+
+test('the block goes in front once, and a prompt that has it stays the same', () => {
+  const b = agentBlock('o/r', 'C:/a/o__r.md')
+  assert.equal(withAgentBlock('Faça.', b), `${b}Faça.`)
+  const ready = `${b}Faça.`
+  assert.equal(withAgentBlock(ready, b), ready)
+  assert.equal(withAgentBlock(`${b.trimEnd()}\r\nFaça.`, b), `${b.trimEnd()}\r\nFaça.`)
+  assert.equal(withAgentBlock(`${b}${b}Faça.`, b), `${b}Faça.`)
+  assert.equal(withAgentBlock('<agente-do-repo repo="o/r" arquivo="x">\nvelho\n</agente-do-repo>\n\nFaça.', b), `${b}Faça.`)
+})
+
+test('a step set back to pending or failed lets go of its agent, and running by hand can still launch', () => {
+  const run = planned()
+  run.status = 'approved'
+  run.approval = { by: 'chat', at: 1, revision: run.revision }
+  apply(run, { type: 'agent-start', stepId: 'map', toolUseId: 't1' }, 3)
+  assert.equal(gate(run, 'map').ok, false)
+  apply(run, { type: 'step', stepId: 'map', status: 'failed' }, 4)
+  assert.equal(run.steps.find(s => s.id === 'map').toolUseId, undefined)
+  apply(run, { type: 'step', stepId: 'map', status: 'running' }, 5)
+  assert.equal(gate(run, 'map').ok, true)
 })
 
 test('an edit changes only the editable fields of a step', () => {
@@ -222,4 +281,21 @@ test('an edit changes only the editable fields of a step', () => {
   assert.match(apply(run, { type: 'edit-step', stepId: 'build', patch: { agentType: 'x; rm -rf /' } }, 4).error, /agentType inválido/)
   assert.match(apply(run, { type: 'edit-step', stepId: 'build', patch: { dependsOn: 'map' } }, 4).error, /lista de ids/)
   assert.equal(apply(run, { type: 'edit-step', stepId: 'build', patch: { agentType: 'my-plugin:reviewer' } }, 5).ok, true)
+})
+
+test('a chat approval counts only after the person wrote, once the revision was made', () => {
+  const run = planned()
+  const at = run.revisedAt
+  assert.equal(at, 2)
+  const r = apply(run, { type: 'approve', by: 'chat' }, 3, { heardAt: 1 })
+  assert.equal(r.ok, false)
+  assert.match(r.error, /ninguém aprovou a rev 1/)
+  assert.equal(apply(run, { type: 'approve', by: 'chat' }, 4, { heardAt: null }).ok, false, 'nothing heard since the mod started')
+  assert.equal(apply(run, { type: 'approve', by: 'dashboard' }, 5, { heardAt: null }).ok, true, 'the dashboard is the person too')
+  apply(run, { type: 'edit-step', stepId: 'build', patch: { effort: 'high' } }, 6)
+  assert.equal(run.revisedAt, 6)
+  assert.equal(apply(run, { type: 'approve', by: 'chat' }, 7, { heardAt: 5 }).ok, false, 'an answer to an older revision')
+  assert.equal(apply(run, { type: 'approve', by: 'chat' }, 8, { heardAt: 7 }).ok, true)
+  const plain = planned()
+  assert.equal(apply(plain, { type: 'approve', by: 'chat' }, 3).ok, true, 'the CLI without the mod cannot tell, and lets it through')
 })

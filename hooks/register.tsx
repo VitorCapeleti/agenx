@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { AGENT_REPO, TAG, agentBlock, agentSlug, applyInbox, apply, currentIndex, gate, inboxLines, isApproved, isTerminal, newRun, progress, statusText } from '../core/run-core'
+import { AGENT_REPO, FLOW_MODE_PT, TAG, agentBlock, agentSlug, flowModeOf, withAgentBlock, applyInbox, apply, currentIndex, gate, inboxLines, isApproved, isTerminal, newRun, progress, statusText } from '../core/run-core'
 import type { Command, Identity, Model, Run, Step } from '../types'
 import { lineFor, momentOf } from '../core/quotes'
 import { cells, spark } from './sprite'
@@ -78,23 +78,25 @@ const raise = ($: EngineInterface, cmd: Command) =>
     apply(run, { ...cmd, by: cmd.by ?? 'ultron' }, now)
   })
 
-/** The step's prompt behind the repo's agent file, read now so the newest version goes; a fault leaves the prompt as it was. */
+/**
+ * The step's prompt with the block that points at the repo's agent file. The Ultron writes the
+ * block itself (the CLI prints it); this only adds it when missing, since auto mode refuses a call
+ * whose input a hook changed. The subagent reads the file, so edits from other sessions of the
+ * same repo never change the call.
+ */
 async function withRepoAgent($: EngineInterface, repo: string, stepId: string, prompt: string): Promise<string> {
   // run.json is only trusted so far: the repo becomes a file name, so it is checked here too.
   if (!paths || !AGENT_REPO.test(repo)) return prompt
   const file = `${paths.home}/agents/${agentSlug(repo)}.md`
-  let content: string | null
-  try {
-    content = (await $.fs.exists(file)) ? await $.fs.read(file) : null
-  } catch (err) {
-    $.ui.log(`ultron: agente do repo ${repo}: ${String(err)}`, { to: 'debug' })
-    return prompt
-  }
-  await raise($, { type: 'repo-agent', stepId, repo, isNew: content === null }).catch(() => null)
-  return agentBlock(repo, file, content) + prompt
+  const isNew = !(await $.fs.exists(file).catch(() => true))
+  await raise($, { type: 'repo-agent', stepId, repo, isNew }).catch(() => null)
+  return withAgentBlock(prompt, agentBlock(repo, file))
 }
 
 /** Applies what the CLI or the dashboard left in the inbox. */
+/** When the person last wrote in the chat (typed, or through Remote Control); a chat approval needs one after the plan's revision. */
+let heardAt: number | null = null
+
 async function drainInbox($: EngineInterface) {
   if (!paths) return
   const stat = (await $.fs.exists(paths.inbox)) ? await $.fs.stat(paths.inbox).catch(() => null) : null
@@ -102,7 +104,7 @@ async function drainInbox($: EngineInterface) {
   if (stamp === inboxStamp) return
   const text = stat ? await $.fs.read(paths.inbox).catch(() => '') : ''
   const lines = inboxLines(text)
-  await mutate($, (run, now) => (lines.length > run.consumed ? applyInbox(run, lines, now) : []))
+  await mutate($, (run, now) => (lines.length > run.consumed ? applyInbox(run, lines, now, { heardAt }) : []))
   inboxStamp = stamp
 }
 
@@ -385,6 +387,7 @@ export const register: Register = on => {
 
   // Typing /ultron turns the mod on before the model reads the skill.
   on('prompt.submit', async ($, e, next) => {
+    if (!e.isMeta && (e.origin.kind === 'composer' || e.origin.kind === 'bridge')) heardAt = await $.clock.now()
     await followSession($).catch(() => {})
     if (e.command && isUltronSkill(e.command.name) && !(await isActive($))) await activate($)
     return next(e)
@@ -437,7 +440,9 @@ export const register: Register = on => {
     const repo = run?.agent
     const prompt = repo && step.mode === 'agent' ? await withRepoAgent($, repo, step.id, e.prompt ?? '') : e.prompt
     // The plan decides, so a change made in the dashboard holds even if the call forgot it.
-    const ran = await next({ ...e, prompt, model: step.model, effort: step.effort, subagent_type: step.agentType })
+    // A call that already matches goes as it came: auto mode refuses any call a hook changed.
+    const isSame = prompt === e.prompt && e.model === step.model && e.effort === step.effort && e.subagent_type === step.agentType
+    const ran = await next(isSame ? e : { ...e, prompt, model: step.model, effort: step.effort, subagent_type: step.agentType })
     if (ran.deny !== undefined || ran.isError === true) {
       await raise($, { type: 'step', stepId: step.id, status: 'failed', note: 'o agente não iniciou' })
     }
@@ -573,7 +578,7 @@ export const register: Register = on => {
               {trunc(run.goal, width)}
             </Text>
             <Text dimColor wrap="truncate">
-              {run.playbook} · {run.profile} · rev {run.revision}
+              {run.playbook} · {FLOW_MODE_PT[flowModeOf(run)]} · {run.profile} · rev {run.revision}
               {isApproved(run) ? ' ✓' : ''} · {done}/{total}
             </Text>
             <Text color={run.status === 'awaiting_approval' ? RED : run.status === 'done' ? 'success' : 'text'}>

@@ -6,7 +6,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { EFFORTS, MODELS, PLAYBOOKS, PROFILES, ROLES, TIER_WEIGHT, defaultsFor } from '../core/run-core.ts'
+import { EFFORTS, FLOW_MODES, FLOW_MODE_PT, MODELS, PLAYBOOKS, PROFILES, ROLES, TIER_WEIGHT, defaultsFor, parseFlowMode } from '../core/run-core.ts'
 import { HOME, listRuns, modAlive, paths, readAgent, readConfig, readJson, readRun, submit, writeJsonAtomic } from '../bin/lib/store.mjs'
 import { cleanTask, isBusy, listSessions, openInTerminal, queueTask, readSession, taskFile } from '../bin/lib/sessions.mjs'
 
@@ -24,7 +24,7 @@ const QUOTES = (() => {
 })()
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' }
 /** What the dashboard may send; the rest (step, agent-*, plan, finish) is the session's. */
-const ALLOWED = new Set(['approve', 'reject', 'pause', 'resume', 'cancel', 'set-profile', 'edit-step', 'add-step', 'remove-step', 'move-step'])
+const ALLOWED = new Set(['approve', 'reject', 'pause', 'resume', 'cancel', 'set-profile', 'set-flow-mode', 'edit-step', 'add-step', 'remove-step', 'move-step'])
 const SESSION = /^[\w-]{1,80}$/
 const SESSIONS_EVERY_MS = 1500
 
@@ -89,7 +89,13 @@ async function postTask(req, res, sid) {
   if (isBusy(card)) return json(res, 409, { error: 'esta sessão já tem um fluxo em andamento; termine ou cancele antes de iniciar outro' })
   const task = cleanTask(input.prompt)
   if (task.error) return json(res, 400, { error: task.error })
-  queueTask(sid, task.text)
+  // Mode and profile go as the first words of `/ultron`, the way a person types them.
+  const mode = input.flowMode == null || input.flowMode === 'auto' ? null : parseFlowMode(input.flowMode)
+  if (input.flowMode != null && input.flowMode !== 'auto' && !mode) return json(res, 400, { error: 'modo inválido' })
+  const profile = input.profile == null || input.profile === 'auto' ? null : input.profile
+  if (profile && !PROFILES.includes(profile)) return json(res, 400, { error: 'perfil inválido' })
+  const words = [mode && FLOW_MODE_PT[mode], profile].filter(Boolean)
+  queueTask(sid, [...words, task.text].join(' '))
   let opened = null
   if (!card.isAlive && input.open === true) {
     const info = readSession(sid)
@@ -137,7 +143,7 @@ function body(req) {
 
 function meta() {
   const roles = Object.fromEntries(Object.entries(ROLES).map(([k, r]) => [k, { ...r, byProfile: Object.fromEntries(PROFILES.map(p => [p, defaultsFor(k, p)])) }]))
-  return { models: MODELS, efforts: EFFORTS, profiles: PROFILES, playbooks: PLAYBOOKS, roles, tierWeight: TIER_WEIGHT }
+  return { models: MODELS, efforts: EFFORTS, profiles: PROFILES, flowModes: FLOW_MODES, flowModeLabels: FLOW_MODE_PT, playbooks: PLAYBOOKS, roles, tierWeight: TIER_WEIGHT }
 }
 
 function snapshot(sid) {

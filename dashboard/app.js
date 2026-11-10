@@ -444,6 +444,7 @@ function render() {
   if (document.activeElement?.closest('#flow-body')) S.isTableDirty = true
   else renderTable(run)
   renderProfiles(run)
+  renderModes(run)
   renderMix(run)
   renderLog(run)
 }
@@ -475,6 +476,7 @@ function renderHero(run) {
   $('chips').replaceChildren(
     ...[
       el('span', { class: 'chip' }, '▶ ', run.playbook),
+      el('span', { class: 'chip' }, 'modo ', S.meta.flowModeLabels?.[run.flowMode ?? 'padrao'] ?? run.flowMode ?? 'padrão'),
       el('span', { class: 'chip' }, 'perfil ', run.profile),
       el('span', { class: 'chip' }, 'complexidade', meter),
       run.agent && el('span', { class: 'chip', title: `agente do repo ${run.agent}` }, 'agente: ', S.agent?.name ?? `revisor-${run.agent.split('/')[1]}`),
@@ -565,6 +567,21 @@ function placeWalker(at) {
   S.walker.left = left
   $('walker').style.left = `${left}px`
   $('road-lit').style.width = `${Math.max(0, center - 24)}px`
+  fitSay()
+}
+
+/** Where the bubble starts, past Ultron (see .say in styles.css). */
+const SAY_OFFSET = 112
+
+/** Turns the speech bubble to Ultron's left when it would run past the journey's right edge. */
+function fitSay() {
+  const walker = $('walker')
+  const say = $('walker-say')
+  const journey = $('journey')
+  if (!say.textContent || journey.offsetParent === null) return
+  const left = S.walker.left ?? 0
+  const room = journey.clientWidth - left - SAY_OFFSET - 8
+  walker.classList.toggle('say-left', say.offsetWidth > room && left + SAY_OFFSET > say.offsetWidth)
 }
 
 function pose(run, now) {
@@ -677,6 +694,25 @@ function renderProfiles(run) {
   )
 }
 
+function renderModes(run) {
+  const current = run.flowMode ?? 'padrao'
+  $('modes').replaceChildren(
+    ...(S.meta.flowModes ?? []).map(m =>
+      el(
+        'button',
+        {
+          role: 'radio',
+          'aria-checked': String(m === current),
+          class: m === current ? 'on' : '',
+          disabled: isTerminal(run.status),
+          onclick: () => m !== current && post({ type: 'set-flow-mode', flowMode: m }),
+        },
+        S.meta.flowModeLabels?.[m] ?? m,
+      ),
+    ),
+  )
+}
+
 function renderMix(run) {
   const steps = run.steps.filter(s => s.status !== 'skipped' && s.mode === 'agent')
   const weight = S.meta.tierWeight
@@ -751,7 +787,7 @@ $('start-form').onsubmit = async e => {
   if (!prompt) return $('start-prompt').focus()
   const isOpen = Boolean(sessionOf(S.sid)?.isAlive)
   $('start-submit').disabled = true
-  const ok = await sendTask({ prompt, open: !isOpen })
+  const ok = await sendTask({ prompt, open: !isOpen, flowMode: $('start-mode').value, profile: $('start-profile').value })
   $('start-submit').disabled = false
   if (ok) $('start-prompt').value = ''
 }
@@ -784,7 +820,10 @@ function frame(now) {
     const p = pose(run, now)
     draw($('ultron'), p, now)
     const say = sayFor(run, p)
-    if ($('walker-say').textContent !== say) $('walker-say').textContent = say
+    if ($('walker-say').textContent !== say) {
+      $('walker-say').textContent = say
+      fitSay()
+    }
     $('walker').classList.toggle('triumph', p === 'win')
   }
   requestAnimationFrame(frame)

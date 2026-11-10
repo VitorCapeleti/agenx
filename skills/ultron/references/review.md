@@ -14,7 +14,13 @@ Objetivo: achar erros e vulnerabilidades numa PR, avaliar se o código é limpo 
 
 ## Ajuste de plano (antes do gate)
 
-Olhe o tamanho e as áreas da PR e ajuste o template; diga o ajuste no `rationale`:
+Grave o `flowMode` e o `profile` (ver "Modo e perfil" no SKILL.md; sem modo pedido e com `DEFAULT_MODE: auto`, sugira pelo tamanho e pelas áreas da PR). Cada modo pede um formato:
+
+- `rapido` (code review rápido): `contexto` → uma etapa `checker` só, que audita e roda os testes da área mudada (`auditoria` com role `checker`, remova `testes` e `validacoes`, ajuste `dependsOn`) → `comentario`. Achados só com evidência no diff; o que não der para confirmar vai como pergunta no comentário.
+- `padrao`: o template como está.
+- `pensativo`: o template com `validacoes` em `checker-critical`, testes completos (suíte inteira, typecheck, lint, build) e cada achado reproduzido antes de entrar no comentário.
+
+Depois, olhe o tamanho e as áreas da PR e ajuste; diga o ajuste no `rationale`:
 
 - Repo/PR toca auth, dados, pagamento, ou diff > 400 linhas: mantenha `auditoria` em `checker-critical` (já é o padrão do template), considere `validacoes` também `checker-critical` e `complexity` 7+.
 - PR trivial (só docs/config, < 50 linhas): junte auditoria e testes numa etapa `checker` só (remova `testes`, ajuste `dependsOn`) e marque `validacoes` como `skipped` (`<CLI> step validacoes skipped --note "PR trivial"`) ao chegar nela.
@@ -24,7 +30,7 @@ Olhe o tamanho e as áreas da PR e ajuste o template; diga o ajuste no `rational
 
 ## Regras comuns a todo subagente
 
-Inclua no prompt: objetivo e critério de pronto da etapa; caminhos (worktree, arquivo do agente); o briefing das ondas anteriores; e as regras. O papel e o contexto do repo chegam no bloco `<agente-do-repo>` que o mod injeta em toda etapa `agent`: não cole o contexto, só diga que ele vem nesse bloco.
+Inclua no prompt: objetivo e critério de pronto da etapa; caminhos (worktree, arquivo do agente); o briefing das ondas anteriores; e as regras. Comece o prompt com o `AGENT_BLOCK` (de `<CLI> agent` ou `<CLI> status`), copiado igual, e uma linha em branco: ele manda o subagente ler o arquivo do agente, que traz o papel e o contexto do repo. Não cole o conteúdo do arquivo.
 
 - não fazer commit, push nem abrir PR;
 - não comentar, aprovar nem alterar nada na PR/GitHub (só leitura via `gh`);
@@ -37,9 +43,9 @@ Inclua no prompt: objetivo e critério de pronto da etapa; caminhos (worktree, a
 
 Faz:
 
-1. Contexto do repo, no bloco `<agente-do-repo>` do seu prompt (arquivo `AGENT_FILE`, `~/.claude/ultron/agents/<owner>__<repo>.md`). Edite **só** a seção `## Contexto do repo` e o frontmatter; nunca o `## Papel`.
+1. Contexto do repo, no arquivo apontado pelo bloco `<agente-do-repo>` do seu prompt (`AGENT_FILE`, `~/.claude/ultron/agents/<owner>__<repo>.md`). Releia o arquivo logo antes de editar: outras sessões do mesmo repo podem tê-lo mudado. Edite **só** a seção `## Contexto do repo` e o frontmatter; nunca o `## Papel`.
    - Agente existente: veja `ultima_revisao` e atualize só o que mudou desde então (`git log --since`, mudanças em CI, CLAUDE.md, dependências).
-   - Agente novo (aviso `estado="novo"` ou arquivo só com o template): preencha o Contexto inteiro: mapeie o projeto (stack, estrutura, comandos de teste/typecheck/lint/build, CI em `.github/workflows`, CLAUDE.md/AGENTS.md/CONTEXT.md/ADRs, convenções, áreas sensíveis como auth, dados, pagamento) nas subseções que o template já traz.
+   - Agente novo (arquivo só com o template): preencha o Contexto inteiro: mapeie o projeto (stack, estrutura, comandos de teste/typecheck/lint/build, CI em `.github/workflows`, CLAUDE.md/AGENTS.md/CONTEXT.md/ADRs, convenções, áreas sensíveis como auth, dados, pagamento) nas subseções que o template já traz.
 2. Leia a PR: `gh pr view <N> -R <repo>`, `gh pr diff <N> -R <repo>`, `gh pr checks <N> -R <repo>`; e a issue ligada (`Closes #N`) com critérios de aceite e definição de pronto.
 3. Worktree limpo da PR fora do repo do usuário. Clone base: o clone local `<REPOS_DIR>/<nome-do-repo>` (de `<CLI> session`; ignore se `none`) se existir e o `origin` dele for `<owner>/<repo>`; senão `~/.claude/ultron/clones/<owner>__<repo>` (`gh repo clone` se faltar). No clone base, sem checkout nem troca de branch:
    - `git fetch origin pull/<N>/head` e confira que `git rev-parse FETCH_HEAD` é o `headRefOid` da PR;
@@ -76,7 +82,7 @@ Pronto quando o comentário foi publicado (ou o usuário decidiu não publicar),
 
 Arquivo: `~/.claude/ultron/agents/<owner>__<repo>.md`, criado por `<CLI> agent <owner/repo> --init` a partir de [agent-template.md](agent-template.md). Tem o frontmatter (`name`, `repo`, `criado`, `atualizado`, `ultima_revisao`, `prs_revisadas`), o `## Papel` (revisor QA sênior, regras, padrão de comentário; igual em todos os repos) e o `## Contexto do repo` (o que muda de repo para repo).
 
-Com `"agent": "<owner/repo>"` no plano, o mod injeta o conteúdo do arquivo em toda etapa `agent` da run, num bloco `<agente-do-repo repo="..." arquivo="...">` (ou um aviso `estado="novo"` se o arquivo ainda não existe). Os subagentes já recebem o contexto; o prompt da etapa só cita o bloco.
+Com `"agent": "<owner/repo>"` no plano, toda etapa `agent` da run começa pelo `AGENT_BLOCK`, o bloco `<agente-do-repo repo="..." arquivo="...">` que manda o subagente ler o arquivo. O texto do bloco é fixo por repo, e não muda quando o arquivo muda, então várias sessões do mesmo repo rodam em paralelo sem atrapalhar umas às outras. Escreva o bloco você mesmo, igual ao que a CLI imprime. Se ele faltar, o mod o acrescenta, mas no modo automático uma chamada alterada por hook é recusada e precisa ser reenviada.
 
 Quem edita: a onda 1 atualiza o Contexto e a onda 4 fecha o ciclo. Alvo: menos de 150 linhas com tudo preenchido. Histórico: 1 linha por PR. Reescreva a cada revisão; nunca grave segredos.
 

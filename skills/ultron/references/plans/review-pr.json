@@ -3,6 +3,7 @@
   "agent": "<owner/repo>",
   "playbook": "review",
   "profile": "equilibrado",
+  "flowMode": "padrao",
   "complexity": 5,
   "rationale": "Revisão de PR como QA sênior: contexto, auditoria e testes em paralelo, validação adversarial dos achados e comentário só publicado com o ok do usuário.",
   "steps": [

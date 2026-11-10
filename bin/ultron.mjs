@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { AGENT_REPO, EFFORTS, MODELS, PROFILES, ROLES, agentName, defaultsFor, escalate, summarize, validatePlan } from '../core/run-core.ts'
+import { AGENT_REPO, EFFORTS, FLOW_MODES, FLOW_MODE_PT, agentBlock, MODELS, PROFILES, ROLES, agentName, defaultsFor, escalate, parseFlowMode, summarize, validatePlan } from '../core/run-core.ts'
 import { AGENTS_DIR, HOME, agentFile, ensureConfig, listAgents, modAlive, readAgent, readConfig, readRun, submit } from './lib/store.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -17,17 +17,19 @@ const HELP = `ultron — orquestração de modelos por etapa
 Uso: node ultron.mjs <comando> [args] --session <id>
 
   session                       primeiro comando: sessão, FIRST_RUN, dashboard e run atual
-  init [--profile p]            cria ~/.claude/ultron/config.json na primeira vez
-  roles [--profile p]           tabela papel → agente/modelo/effort
+  init [--profile p] [--mode m] cria ~/.claude/ultron/config.json na primeira vez (ou muda os padrões)
+  roles [--profile p]           tabela papel → agente/modelo e o effort em cada modo
   plan [--file plan.json]       grava o plano (JSON no stdin ou em --file); volta a pedir aprovação
                                 campo opcional "agent": "owner/repo" leva o agente do repo a cada etapa agent
+                                campo "flowMode": rapido | padrao | pensativo (sem ele, o modo do config.json ou padrao)
   status [--json]               a run como está agora (inclui edições feitas no dashboard)
   approve                       aprovação dada pelo usuário no chat
   reject --reason "..."         o usuário pediu mudanças
   edit <etapa> [--model m] [--effort e] [--title t] [--role r] [--mode agent|inline] [--wave n] [--agent-type t] [--depends a,b]
   add --id x --title t --role r [--wave n] [--model m] [--effort e] [--mode m] [--after etapa]
   remove <etapa>
-  profile <economia|equilibrado|qualidade>
+  profile <economia|equilibrado|qualidade>   o perfil escolhe o tamanho do modelo
+  mode <rapido|padrao|pensativo>            o modo escolhe o effort (e o formato do fluxo)
   step <etapa> <running|done|failed|skipped> [--note "..."]
   escalate <etapa>              sobe um nível (effort/tier) de uma etapa que falhou; pede nova aprovação
   pause | resume | cancel
@@ -89,6 +91,9 @@ async function send(cmd, { quiet = false } = {}) {
   return r
 }
 
+/** The block that opens every agent step's prompt, on one line, to be copied as it is. */
+const blockLine = repo => agentBlock(repo, agentFile(repo)).trimEnd()
+
 const describeRun = run => summarize(run, run.agent ? readAgent(run.agent) : null)
 
 const today = () => {
@@ -108,13 +113,19 @@ function agentDraft(repo) {
   return template.replace(/\{\{(repo|name|date)\}\}/g, (_, k) => vars[k])
 }
 
+/** Each role's agent and model under the profile, with its effort in every mode. */
 function table(profile) {
+  const head = FLOW_MODES.map(m => FLOW_MODE_PT[m].padEnd(10)).join('')
   const rows = Object.entries(ROLES).map(([role, r]) => {
     const d = defaultsFor(role, profile)
-    return `  ${role.padEnd(17)} ${d.agentType.padEnd(16)} ${d.model.padEnd(7)} ${d.effort.padEnd(7)} ${r.label}`
+    const efforts = FLOW_MODES.map(m => defaultsFor(role, profile, m).effort.padEnd(10)).join('')
+    return `  ${role.padEnd(17)} ${d.agentType.padEnd(16)} ${d.model.padEnd(7)} ${efforts}${r.label}`
   })
-  return [`Perfil ${profile}:`, `  ${'papel'.padEnd(17)} ${'agentType'.padEnd(16)} ${'modelo'.padEnd(7)} ${'effort'.padEnd(7)}`, ...rows].join('\n')
+  return [`Perfil ${profile} (modelo) · effort por modo:`, `  ${'papel'.padEnd(17)} ${'agentType'.padEnd(16)} ${'modelo'.padEnd(7)} ${head}`, ...rows].join('\n')
 }
+
+/** `auto` or a mode id from the config; anything else reads as auto. */
+const configMode = cfg => parseFlowMode(cfg.mode) ?? 'auto'
 
 const port = () => Number(process.env.ULTRON_PORT) || Number(readConfig().port) || 4477
 const dashboardUrl = sid => `http://127.0.0.1:${port()}/?session=${encodeURIComponent(sid)}`
@@ -179,6 +190,8 @@ switch (command) {
         `DASHBOARD: ${dashboardUrl(sid)}${isUp ? '' : ` (não subiu na porta ${port()}; rode \`dashboard\` para ver o erro)`}`,
         `PAINEL: ${modAlive(sid) ? 'ativo' : 'o mod ainda não respondeu (o painel abre quando ele ativar)'}`,
         `CURRENT_RUN: ${run && run.revision > 0 ? `${run.status} · rev ${run.revision} · ${run.goal}` : 'none'}`,
+        `DEFAULT_MODE: ${configMode(cfg)}`,
+        `DEFAULT_PROFILE: ${PROFILES.includes(cfg.profile) ? cfg.profile : 'equilibrado'}`,
         `DEFAULT_OWNER: ${typeof cfg.defaultOwner === 'string' && cfg.defaultOwner ? cfg.defaultOwner : 'none'}`,
         `REPOS_DIR: ${typeof cfg.reposDir === 'string' && cfg.reposDir ? cfg.reposDir : 'none'}`,
         `REVIEW_COMMENT: ${existsSync(localComment) ? localComment : join(ROOT, 'skills', 'ultron', 'references', 'review-comment.md')}`,
@@ -189,9 +202,11 @@ switch (command) {
   case 'init': {
     const profile = typeof flags.profile === 'string' ? flags.profile : undefined
     if (profile && !PROFILES.includes(profile)) die(`perfil inválido (${PROFILES.join('|')})`)
-    const { config, isNew } = ensureConfig(profile)
+    const mode = typeof flags.mode === 'string' ? (flags.mode === 'auto' ? 'auto' : parseFlowMode(flags.mode)) : undefined
+    if (mode === null) die(`modo inválido (auto|${FLOW_MODES.join('|')})`)
+    const { config, isNew } = ensureConfig(profile, mode)
     console.log(`${isNew ? 'Configuração criada' : 'Configuração existente'} em ${join(HOME, 'config.json')}`)
-    console.log(`Perfil padrão: ${config.profile} · dashboard na porta ${config.port} · tiers: barato=${config.models.cheap} padrão=${config.models.standard} forte=${config.models.strong}`)
+    console.log(`Perfil padrão: ${config.profile} · modo padrão: ${configMode(config) === 'auto' ? 'auto (o Ultron escolhe pela tarefa)' : FLOW_MODE_PT[configMode(config)]} · dashboard na porta ${config.port}`)
     console.log(table(config.profile))
     break
   }
@@ -209,7 +224,10 @@ switch (command) {
     } catch (err) {
       die(`JSON inválido: ${err.message}`)
     }
-    plan.profile ??= readConfig().profile
+    const cfg = readConfig()
+    plan.profile ??= cfg.profile
+    if (plan.flowMode != null) plan.flowMode = parseFlowMode(plan.flowMode) ?? plan.flowMode
+    else plan.flowMode = configMode(cfg) === 'auto' ? 'padrao' : configMode(cfg)
     const { errors } = validatePlan(plan)
     if (errors.length) die(`plano inválido:\n  - ${errors.join('\n  - ')}`)
     await send({ type: 'plan', plan })
@@ -224,6 +242,7 @@ switch (command) {
       break
     }
     console.log(flags.json ? JSON.stringify(run, null, 1) : describeRun(run))
+    if (!flags.json && run.agent) console.log(`AGENT_BLOCK (no início do prompt de toda etapa agent, igual): ${blockLine(run.agent)}`)
     break
   }
   case 'approve': {
@@ -243,6 +262,12 @@ switch (command) {
     if (!PROFILES.includes(args[0])) die(`perfil inválido (${PROFILES.join('|')})`)
     await send({ type: 'set-profile', profile: args[0] })
     break
+  case 'mode': {
+    const mode = parseFlowMode(args[0])
+    if (!mode) die(`modo inválido (${FLOW_MODES.join('|')})`)
+    await send({ type: 'set-flow-mode', flowMode: mode })
+    break
+  }
   case 'edit': {
     if (!args[0]) die('edit <etapa> [--model ...]')
     const patch = patchFrom(flags)
@@ -311,6 +336,7 @@ switch (command) {
     }
     console.log(`AGENT_FILE: ${file}`)
     console.log(`AGENT_STATE: ${exists ? 'existente' : 'novo'}`)
+    console.log(`AGENT_BLOCK: ${blockLine(repo)}`)
     if (!exists) console.log(flags.init ? `Criado ${existsSync(AGENT_TEMPLATE) ? 'a partir do template' : 'com o mínimo (template não encontrado)'}.` : 'O arquivo ainda não existe; rode com --init para criar.')
     break
   }

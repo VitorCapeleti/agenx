@@ -15,6 +15,8 @@ export const ALIVE_MS = 6000
 export const DEFAULT_CONFIG = {
   version: 1,
   profile: 'equilibrado',
+  /** `auto`: the Ultron picks the mode from the task; or a fixed rapido | padrao | pensativo. */
+  mode: 'auto',
   port: 4477,
   models: { cheap: 'haiku', standard: 'sonnet', strong: 'opus' },
 }
@@ -42,12 +44,12 @@ export function readConfig() {
   return { ...DEFAULT_CONFIG, ...readJson(join(HOME, 'config.json'), {}) }
 }
 
-export function ensureConfig(profile) {
+export function ensureConfig(profile, mode) {
   const file = join(HOME, 'config.json')
   const isNew = !existsSync(file)
   mkdirSync(HOME, { recursive: true })
-  const config = { ...DEFAULT_CONFIG, ...readJson(file, {}), ...(profile ? { profile } : {}) }
-  if (isNew || profile) writeJsonAtomic(file, config)
+  const config = { ...DEFAULT_CONFIG, ...readJson(file, {}), ...(profile ? { profile } : {}), ...(mode ? { mode } : {}) }
+  if (isNew || profile || mode) writeJsonAtomic(file, config)
   return { config, isNew }
 }
 

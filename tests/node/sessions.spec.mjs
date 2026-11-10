@@ -126,6 +126,17 @@ test('a queued task can be taken back', async () => {
   assert.ok(task.takenAt)
 })
 
+test('a task picks its mode and profile as the first words of /ultron; auto leaves them to the Ultron', async () => {
+  const read = () => JSON.parse(readFileSync(join(HOME, 'sessions', `${IDLE}.task.json`), 'utf8')).prompt
+  assert.equal((await (await post(IDLE, 'task', { prompt: 'revisar 42', flowMode: 'rapido', profile: 'qualidade' })).json()).ok, true)
+  assert.equal(read(), 'rápido qualidade revisar 42')
+  assert.equal((await (await post(IDLE, 'task', { prompt: 'corrigir o login', flowMode: 'auto', profile: 'auto' })).json()).ok, true)
+  assert.equal(read(), 'corrigir o login')
+  assert.equal((await post(IDLE, 'task', { prompt: 'x', flowMode: 'turbo' })).status, 400)
+  assert.equal((await post(IDLE, 'task', { prompt: 'x', profile: 'luxo' })).status, 400)
+  await post(IDLE, 'task', { cancel: true })
+})
+
 test('a session with a flow under way takes no new task', async () => {
   const r = await post(BUSY, 'task', { prompt: 'outra coisa' })
   assert.equal(r.status, 409)

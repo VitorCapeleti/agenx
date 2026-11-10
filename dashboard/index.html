@@ -80,6 +80,24 @@
             </div>
             <form id="start-form" class="start-form">
               <textarea id="start-prompt" rows="3" maxlength="4000" placeholder="Ex.: adicionar autenticação por token na API de relatórios"></textarea>
+              <div class="start-options">
+                <label>Modo
+                  <select id="start-mode">
+                    <option value="auto">o Ultron escolhe</option>
+                    <option value="rapido">rápido</option>
+                    <option value="padrao">padrão</option>
+                    <option value="pensativo">pensativo</option>
+                  </select>
+                </label>
+                <label>Perfil
+                  <select id="start-profile">
+                    <option value="auto">o do config</option>
+                    <option value="economia">economia</option>
+                    <option value="equilibrado">equilibrado</option>
+                    <option value="qualidade">qualidade</option>
+                  </select>
+                </label>
+              </div>
               <div class="row-end">
                 <button id="start-submit" class="btn btn-primary" type="submit">Iniciar com o Ultron</button>
               </div>
@@ -180,9 +198,12 @@
 
               <aside class="side">
                 <section class="panel">
-                  <h2>Perfil</h2>
+                  <h2>Modo</h2>
+                  <div id="modes" class="segmented" role="radiogroup" aria-label="Modo"></div>
+                  <p class="muted small">O effort dos agentes: rápido desce um nível (no máximo medium), pensativo sobe um (até xhigh). Também muda o tamanho do fluxo que o Ultron monta.</p>
+                  <h2 class="sub">Perfil</h2>
                   <div id="profiles" class="segmented" role="radiogroup" aria-label="Perfil"></div>
-                  <p class="muted small">Economia desce um degrau de effort (e tira o Opus de quem não planeja); qualidade sobe. Etapas editadas à mão ficam como estão.</p>
+                  <p class="muted small">O tamanho do modelo: economia desce um tier (o planejador fica no mínimo em sonnet), qualidade sobe um. Etapas editadas à mão ficam como estão.</p>
                 </section>
                 <section class="panel">
                   <h2>Consumo</h2>

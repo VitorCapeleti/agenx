@@ -14,9 +14,10 @@ O Ultron separa a tarefa em etapas e escolhe o par modelo/effort de cada uma. Na
 
 - **Classifica** a tarefa (nota de complexidade de 0 a 10) e escolhe um **playbook**: `direct`, `scout-then-build`, `plan-build-check`, `research`, `audit`, `rescue` ou `review`.
 - **Monta o fluxo** em ondas. Cada etapa tem um papel (scout, planner, builder, checker…), um tipo de agente, um modelo e um effort.
-- **Gate de aprovação**: a aprovação vale para uma *revisão* do plano. Qualquer edição, feita no chat ou no dashboard, cria uma nova revisão e pede aprovação de novo.
+- **Modo e perfil**: o modo (`rápido` · `padrão` · `pensativo`) escolhe o effort dos agentes e o tamanho do fluxo; o perfil (`economia` · `equilibrado` · `qualidade`) escolhe o tamanho do modelo. Os dois se combinam, e o Ultron sugere o modo pela tarefa quando você não diz.
+- **Gate de aprovação**: a aprovação vale para uma *revisão* do plano. Qualquer edição, feita no chat ou no dashboard, cria uma nova revisão e pede aprovação de novo. Só você aprova, no chat ou no dashboard, e só depois de ver o fluxo: aceitar um plano no plan mode não aprova o fluxo do Ultron.
 - **Garante o plano**: quando o Ultron chama um subagente de uma etapa, o mod aplica o modelo, o effort e o tipo de agente do plano. Se o plano não foi aprovado, se a run está pausada ou se uma dependência ainda não terminou, o mod nega a chamada.
-- **Dashboard interativo** (`http://127.0.0.1:4477`): edita o modelo, o effort, o papel, a onda e as dependências de cada etapa; adiciona, remove e reordena etapas; troca o perfil; aprova, pede mudanças, pausa e cancela. Tudo chega à sessão como mensagem.
+- **Dashboard interativo** (`http://127.0.0.1:4477`): edita o modelo, o effort, o papel, a onda e as dependências de cada etapa; adiciona, remove e reordena etapas; troca o modo e o perfil; aprova, pede mudanças, pausa e cancela. Tudo chega à sessão como mensagem.
 - **Dashboard de sessões**: todas as sessões abertas, agrupadas por repositório, com a branch e o ponto em que o fluxo está; as sessões encerradas em que o Ultron trabalhou; e uma coluna com os fluxos em andamento. Dá para iniciar uma tarefa numa sessão aberta ou reabrir uma encerrada com uma tarefa nova.
 - **Uma IA por repositório**: cada repositório git com sessão aberta ganha o nome e a cor de uma IA da Marvel (JARVIS, F.R.I.D.A.Y., Visão…). Sessões fora de um repositório git ficam no padrão, sem nome e com a cor neutra.
 - **Painel lateral** no terminal: o Ultron em pixel art, a IA do repositório, a trilha de ondas e a lista de etapas. Aparece em toda sessão interativa, com o Ultron esperando uma tarefa até haver um fluxo.
@@ -74,7 +75,7 @@ claude --plugin-dir ./ultron-orchestrator
 /ultron adicionar autenticação por token na API de relatórios
 ```
 
-Na primeira vez, o Ultron cria `~/.claude/ultron/config.json` com o perfil `equilibrado`. Para ver o painel lateral, deixe o terminal com pelo menos 110 colunas.
+Na primeira vez, o Ultron cria `~/.claude/ultron/config.json` com o perfil `equilibrado` e o modo `auto` (ele sugere o modo a cada tarefa). Para ver o painel lateral, deixe o terminal com pelo menos 110 colunas.
 
 Para conferir a instalação, rode `claude plugin list`: `ultron@ultron-orchestrator` deve aparecer como **enabled**.
 
@@ -83,6 +84,7 @@ Para conferir a instalação, rode `claude plugin list`: `ultron@ultron-orchestr
 | comando | o que faz |
 |---|---|
 | `/ultron <tarefa>` | monta o fluxo e pede aprovação (no chat ou no dashboard) |
+| `/ultron rápido qualidade <tarefa>` | o mesmo, com modo e perfil escolhidos, em qualquer ordem e com ou sem acento. Vale também `/ultron revisar rápido 123` |
 | `/ultron revisar [PR]` | revisa uma PR como QA sênior. Aceita `owner/repo#N`, o link da PR ou linguagem natural ("revise o pr 123 do repositorio meu-app"). Sem argumento, lista as PRs que pedem a sua revisão |
 | `/ultron agents` | lista os agentes revisores (um por repositório já revisado) |
 | `/ultron dashboard` | abre o dashboard desta sessão no navegador |
@@ -90,7 +92,7 @@ Para conferir a instalação, rode `claude plugin list`: `ultron@ultron-orchestr
 | `/ultron stop` | cancela a run |
 | `/ultron` | retoma a run em andamento do ponto em que parou |
 
-No chat, depois que o plano aparece, você pode responder `aprovar`, pedir mudanças ("troque o build para opus", "tire a etapa de docs") ou editar pelo dashboard.
+No chat, depois que o plano aparece, você pode responder `aprovar`, pedir mudanças ("troque o build para opus", "tire a etapa de docs", "mude para pensativo") ou editar pelo dashboard. O Ultron sempre para e espera essa resposta: o mod recusa uma aprovação pelo chat se você não escreveu nada depois que a versão atual do fluxo foi criada. Isso vale também quando você começa no plan mode, porque aceitar o plano para sair dele não aprova o fluxo.
 
 ## Dashboard de sessões
 
@@ -148,7 +150,33 @@ flowchart LR
 | `plan-build-check` | nota ≥ 6, ambíguo ou de alto risco | scout → planner → builders em paralelo → checker |
 | `review` | revisar uma PR | contexto → auditoria + testes → validações → comentário |
 
-### Papéis (perfil `equilibrado`)
+### Modo e perfil
+
+São dois eixos, que valem para todos os agentes do fluxo:
+
+- **Modo** escolhe o effort e o tamanho do fluxo.
+  - `rápido` desce um nível de effort (no máximo `medium`) e monta um fluxo enxuto: até 3 etapas, sem planejador e uma checagem só. Na revisão de PR, a auditoria e os testes da área mudada viram uma etapa, sem a onda de validações.
+  - `padrão` usa os playbooks como estão.
+  - `pensativo` sobe um nível (até `xhigh`), mapeia e planeja antes de construir e verifica à parte no fim. Na revisão de PR, cada achado é reproduzido e a validação usa o revisor crítico.
+- **Perfil** escolhe o tamanho do modelo: `economia` desce um tier (o planejador fica no mínimo em sonnet), `equilibrado` fica na base e `qualidade` sobe um tier.
+
+| combinação | builder | checker | planner |
+|---|---|---|---|
+| rápido + economia | haiku/low | haiku/medium | sonnet/medium |
+| rápido + qualidade | opus/low | opus/medium | opus/medium |
+| padrão + equilibrado | sonnet/medium | sonnet/high | opus/high |
+| pensativo + equilibrado | sonnet/high | sonnet/xhigh | opus/xhigh |
+
+**Como escolher:**
+- **No comando:** as primeiras palavras do `/ultron`.
+- **No dashboard:** o formulário de nova tarefa tem os seletores "Modo" e "Perfil", e a tela do fluxo troca os dois num plano já montado. A troca cria uma nova revisão.
+- **No `config.json`:** os padrões `mode` e `profile`.
+
+![Modo e perfil ao iniciar uma tarefa](docs/modos.png)
+
+Com `mode: "auto"`, o padrão, o Ultron sugere o modo pela tarefa (correção simples → rápido; risco alto ou nota ≥ 7 → pensativo) e diz no plano que foi sugestão. `node bin/ultron.mjs roles --profile <p>` mostra a tabela completa. Etapas que você editou à mão não mudam quando o modo ou o perfil mudam.
+
+### Papéis (perfil `equilibrado`, modo `padrão`)
 
 | papel | agente | modelo | effort |
 |---|---|---|---|
@@ -163,7 +191,6 @@ flowchart LR
 | fixer | general-purpose | sonnet | medium |
 | writer (docs) | general-purpose | haiku | low |
 
-O perfil **economia** desce um degrau de effort e tira o Opus de quem não planeja. O perfil **qualidade** sobe um degrau. Etapas que você editou à mão não mudam quando o perfil muda.
 
 ### Exemplo de plano
 
@@ -190,7 +217,7 @@ O fluxo de revisão usa o mesmo motor, com quatro ondas:
 3. **validações**: tenta derrubar cada achado e reproduzi-lo. Falsos positivos são descartados.
 4. **comentário** (o próprio Ultron): monta o texto, **mostra para você e só publica com o seu ok**, sempre como comentário. O agente nunca aprova nem mescla.
 
-**Agente do repositório**: na primeira revisão de um repo, o Ultron cria `~/.claude/ultron/agents/<owner>__<repo>.md`, com um papel fixo de QA sênior e o *contexto do repo* (stack, comandos, CI, convenções, áreas sensíveis, armadilhas). A cada revisão esse contexto é atualizado, e o mod injeta o arquivo no prompt de cada subagente da run.
+**Agente do repositório**: na primeira revisão de um repo, o Ultron cria `~/.claude/ultron/agents/<owner>__<repo>.md`, com um papel fixo de QA sênior e o *contexto do repo* (stack, comandos, CI, convenções, áreas sensíveis, armadilhas). A cada revisão esse contexto é atualizado. Cada subagente da run começa com um bloco curto que manda ler esse arquivo. O texto do bloco é fixo por repositório, então várias sessões do mesmo repositório revisam em paralelo sem atrapalhar umas às outras, inclusive no modo automático do Claude Code, que recusa chamadas alteradas por hook.
 
 **Código da PR não é confiável**: as etapas que executam código (install, testes, build) pedem o seu ok explícito quando a PR vem de um fork. Mesmo com ok, as dependências são instaladas sem scripts de ciclo de vida (`npm ci --ignore-scripts` ou equivalente) e os hooks do git ficam desligados no worktree.
 
@@ -200,7 +227,7 @@ O plugin é genérico. O que é da sua equipe fica na sua máquina, em `~/.claud
 
 | arquivo | para quê |
 |---|---|
-| `config.json` | `profile` (perfil padrão), `port` (porta do dashboard, padrão `4477`), `defaultOwner` (owner usado quando você diz só o nome do repo, ex.: `"acme"`), `reposDir` (pasta onde ficam seus clones, para a revisão reaproveitá-los) |
+| `config.json` | `profile` (perfil padrão), `mode` (`auto`, ou um modo fixo: `rapido`, `padrao`, `pensativo`), `port` (porta do dashboard, padrão `4477`), `defaultOwner` (owner usado quando você diz só o nome do repo, ex.: `"acme"`), `reposDir` (pasta onde ficam seus clones, para a revisão reaproveitá-los) |
 | `review-comment.md` | o padrão de comentário de revisão da sua equipe (regras da organização, checks obrigatórios, tom, idioma). Quando existe, substitui o padrão genérico do plugin |
 | `agents/<owner>__<repo>.md` | o agente revisor de cada repositório, criado e atualizado pelas revisões; você pode editar o `## Contexto do repo` à mão |
 
@@ -210,6 +237,7 @@ Exemplo de `config.json`:
 {
   "version": 1,
   "profile": "equilibrado",
+  "mode": "auto",
   "port": 4477,
   "models": { "cheap": "haiku", "standard": "sonnet", "strong": "opus" },
   "defaultOwner": "acme",
@@ -236,13 +264,14 @@ dashboard/                servidor local (server.mjs) e página (index.html, app
 - **Tarefas do dashboard**: o dashboard grava a tarefa em `sessions/<id>.task.json`, e o mod daquela sessão a roda como `/ultron <tarefa>` uma única vez.
 - **Ativação do fluxo**: digitar `/ultron`, receber uma tarefa do dashboard ou a primeira chamada da CLI liga o fluxo naquela sessão.
 - **Uma fonte da verdade**: `~/.claude/ultron/runs/<sessão>/run.json` só é escrito pelo mod. A CLI e o dashboard anexam comandos em `inbox.jsonl` e esperam a confirmação. Se a sessão não estiver mais aberta, a própria CLI ou o dashboard aplicam o comando.
-- **Tag das etapas**: um subagente com `description: "ultron:<id> …"` pertence à etapa `<id>`. O mod liga a chamada à etapa, aplica o plano, acompanha o início e o fim e registra o consumo de tokens.
+- **Tag das etapas**: um subagente com `description: "ultron:<id> …"` pertence à etapa `<id>`. O mod liga a chamada à etapa, aplica o plano, acompanha o início e o fim e registra o consumo de tokens. O Ultron já escreve na chamada o modelo, o effort, o tipo de agente e o bloco do agente do repositório; o mod só a altera quando falta algo, porque o modo automático recusa uma chamada que um hook mudou.
 
 ## Segurança
 
 - O dashboard escuta **só no loopback** (`127.0.0.1` e `::1`). Ele recusa pedidos cujo `Host` não seja `127.0.0.1:<porta>` ou `localhost:<porta>`, o que protege contra DNS rebinding.
 - Os comandos do dashboard exigem `POST` com `Origin` da própria página e `Content-Type: application/json`, então formulários de outros sites não conseguem enviá-los. O corpo é limitado a 256 KB.
 - O dashboard só aceita comandos de decisão (aprovar, editar, pausar…). Marcar etapas como feitas, gravar planos e concluir a run ficam com a sessão.
+- Uma aprovação pelo chat só vale depois que você escreveu no terminal (ou pelo Remote Control) depois da revisão atual do plano. Mensagens que o próprio plugin envia, notificações e a aprovação do plan mode não contam.
 - Nada é enviado para fora da sua máquina. O plugin não guarda tokens; os subagentes recebem a regra de não imprimir segredos, e o comentário de revisão é limpo de segredos e caminhos locais antes de você vê-lo.
 - O mod não registra ferramentas nem seções de prompt. Nas sessões sem fluxo ele só registra a presença e desenha o painel.
 - Uma tarefa enviada pelo dashboard é limpa (sem caracteres de controle, até 4.000 caracteres) e roda como `/ultron <tarefa>`, então o plano dela também espera a sua aprovação.

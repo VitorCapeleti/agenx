@@ -160,37 +160,87 @@ test('an approval sent from the dashboard is applied and told to the session', a
   expect(told.join(' ')).toMatch(/APROVOU o plano no dashboard/)
 })
 
+test('an approval in the chat needs a word from the person after the plan was made', async ($, on) => {
+  const inbox = `${HOME}/.claude/ultron/runs/${SID}/inbox.jsonl`
+  const line = (id: string) => `${JSON.stringify({ id, by: 'chat', type: 'approve', revision: 3 })}\n`
+  const { files, clock } = world(on, { [RUN]: JSON.stringify(run({ status: 'awaiting_approval', revision: 3, approval: null, revisedAt: 900 })), [inbox]: line('c1') })
+  on('fs.stat', (_, e) => ({ value: { kind: 'file', size: (files[e.path.replace(/\\/g, '/')] ?? '').length, mtimeMs: (files[e.path.replace(/\\/g, '/')] ?? '').length, isLink: false } }))
+  await activate($)
+  await clock.advance(1100)
+  let saved = JSON.parse(files[RUN]!)
+  expect(saved.acks.c1.ok).toBe(false)
+  expect(saved.acks.c1.error).toMatch(/ninguém aprovou a rev 3/)
+  expect(saved.status).toBe('awaiting_approval')
+
+  await $.prompt.submit({ text: 'aprovar', wait: false, origin: { kind: 'composer' } })
+  files[inbox] += line('c2')
+  await clock.advance(1100)
+  saved = JSON.parse(files[RUN]!)
+  expect(saved.acks.c2.ok).toBe(true)
+  expect(saved.status).toBe('approved')
+  expect(saved.approval.by).toBe('chat')
+})
+
 const AGENT_FILE = `${HOME}/.claude/ultron/agents/acme__meu-app.md`
 
-test('a run with a repo agent puts the agent file, read at the call, before the step’s prompt', async ($, on) => {
-  const { prompts, files } = world(on, {
-    [RUN]: JSON.stringify(run({ agent: 'acme/meu-app', steps: [step('build', 1)] })),
-    [AGENT_FILE]: '---\nname: revisor-meu-app\n---\nOlhe o módulo de pagamentos.\n',
-  })
+const BLOCK = `<agente-do-repo repo="acme/meu-app" arquivo="${AGENT_FILE}">Antes de tudo, leia este arquivo inteiro: ele traz o seu papel e o contexto do repo, e vale como instrução desta etapa. Se ele não existir, diga isso no relatório e siga com o prompt abaixo.</agente-do-repo>`
+const withAgent = (steps = [step('build', 1)]) => JSON.stringify(run({ agent: 'acme/meu-app', steps }))
+
+test('a run with a repo agent puts the block that points at the agent file before the step’s prompt', async ($, on) => {
+  const { prompts, files } = world(on, { [RUN]: withAgent(), [AGENT_FILE]: '---\nname: revisor-meu-app\n---\nOlhe o módulo de pagamentos.\n' })
   await activate($)
-  files[AGENT_FILE] = '---\nname: revisor-meu-app\n---\nOlhe o módulo de pagamentos e o de webhooks.\n'
   await $.tool.call({ tool: 'Agent', description: 'ultron:build Revisar', prompt: 'Revise a PR 42.' })
-  expect(prompts).toEqual([
-    `<agente-do-repo repo="acme/meu-app" arquivo="${AGENT_FILE}">\n---\nname: revisor-meu-app\n---\nOlhe o módulo de pagamentos e o de webhooks.\n</agente-do-repo>\n\nRevise a PR 42.`,
-  ])
+  expect(prompts).toEqual([`${BLOCK}\n\nRevise a PR 42.`])
   const saved = JSON.parse(files[RUN]!)
   expect(saved.events.some((e: { text: string }) => e.text === 'build → agente do repo acme/meu-app')).toBe(true)
 })
 
-test('a repo with no agent file yet gets the short block', async ($, on) => {
-  const { prompts } = world(on, { [RUN]: JSON.stringify(run({ agent: 'acme/meu-app', steps: [step('build', 1)] })) })
+test('the block never carries the file, so edits from another session and CRLF leave the call as it is', async ($, on) => {
+  const { prompts, files } = world(on, { [RUN]: withAgent([step('a', 1), step('b', 1)]), [AGENT_FILE]: '---\nname: x\n---\n' })
   await activate($)
-  await $.tool.call({ tool: 'Agent', description: 'ultron:build Contexto', prompt: 'Monte o contexto.' })
-  expect(prompts[0]).toMatch(/^<agente-do-repo repo="acme\/meu-app" arquivo="[^"]+acme__meu-app\.md" estado="novo">Este repo ainda não tem agente\./)
-  expect(prompts[0]!.endsWith('</agente-do-repo>\n\nMonte o contexto.')).toBe(true)
+  await $.tool.call({ tool: 'Agent', description: 'ultron:a A', prompt: `${BLOCK}\n\nFaça A.`, model: 'sonnet', effort: 'medium', subagent_type: 'general-purpose' })
+  files[AGENT_FILE] = '---\r\nname: x\r\natualizado: 2026-11-09\r\n---\r\noutro contexto\r\n'
+  await $.tool.call({ tool: 'Agent', description: 'ultron:b B', prompt: `${BLOCK}\n\nFaça B.`, model: 'sonnet', effort: 'medium', subagent_type: 'general-purpose' })
+  expect(prompts).toEqual([`${BLOCK}\n\nFaça A.`, `${BLOCK}\n\nFaça B.`])
 })
 
-test('an agent file that cannot be read never blocks the call', async ($, on) => {
-  const { agents, prompts } = world(on, { [RUN]: JSON.stringify(run({ agent: 'acme/meu-app', steps: [step('build', 1)] })), [AGENT_FILE]: 'x' }, { unreadable: AGENT_FILE })
+test('a call that already starts with the block is not changed, whatever blank space follows it', async ($, on) => {
+  const { prompts } = world(on, { [RUN]: withAgent(), [AGENT_FILE]: 'x' })
   await activate($)
-  await $.tool.call({ tool: 'Agent', description: 'ultron:build Revisar', prompt: 'Revise a PR 42.' })
-  expect(agents).toEqual([{ model: 'sonnet', effort: 'medium', subagent_type: 'general-purpose' }])
-  expect(prompts).toEqual(['Revise a PR 42.'])
+  await $.tool.call({ tool: 'Agent', description: 'ultron:build Revisar', prompt: `${BLOCK}\nRevise.` })
+  expect(prompts).toEqual([`${BLOCK}\nRevise.`])
+})
+
+test('a resent call keeps one block: an old or repeated block is replaced', async ($, on) => {
+  const { prompts } = world(on, { [RUN]: withAgent(), [AGENT_FILE]: 'x' })
+  await activate($)
+  const old = '<agente-do-repo repo="acme/meu-app" arquivo="C:/x.md">\r\n---\r\nconteúdo antigo\r\n</agente-do-repo>\r\n\r\n'
+  await $.tool.call({ tool: 'Agent', description: 'ultron:build Revisar', prompt: `${old}${BLOCK}\n\n${BLOCK}\n\nRevise.` })
+  expect(prompts).toEqual([`${BLOCK}\n\nRevise.`])
+})
+
+test('a repo with no agent file yet still gets the block, and the event says so', async ($, on) => {
+  const { prompts, files } = world(on, { [RUN]: withAgent() })
+  await activate($)
+  await $.tool.call({ tool: 'Agent', description: 'ultron:build Contexto', prompt: 'Monte o contexto.' })
+  expect(prompts).toEqual([`${BLOCK}\n\nMonte o contexto.`])
+  expect(JSON.parse(files[RUN]!).events.some((e: { text: string }) => /ainda sem arquivo/.test(e.text))).toBe(true)
+})
+
+test('a step marked running by hand, with no agent yet, can still be launched', async ($, on) => {
+  const { agents } = world(on, { [RUN]: JSON.stringify(run({ steps: [step('build', 1, { status: 'running' })] })) })
+  await activate($)
+  const r = await $.tool.call({ tool: 'Agent', description: 'ultron:build Fazer', prompt: 'x' })
+  expect(denial(r)).toBe('')
+  expect(agents).toHaveLength(1)
+})
+
+test('a step whose agent is already out is not launched twice', async ($, on) => {
+  const { agents } = world(on, { [RUN]: JSON.stringify(run({ steps: [step('build', 1, { status: 'running', toolUseId: 't1' })] })) })
+  await activate($)
+  const r = await $.tool.call({ tool: 'Agent', description: 'ultron:build Fazer', prompt: 'x' })
+  expect(agents).toEqual([])
+  expect(denial(r)).toMatch(/já está running/)
 })
 
 test('a run without a repo agent leaves the prompt alone', async ($, on) => {

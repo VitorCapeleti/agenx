@@ -1,11 +1,22 @@
 // The run's rules, shared by the mod, the CLI and the dashboard server.
 // Pure functions over plain data: no fs, no Node, no engine. Node 24 runs this
 // file as is (type stripping), so only erasable TypeScript goes here.
-import type { Applied, Command, Effort, Model, PlanInput, PlanStepInput, Profile, Run, RunStatus, Step, StepPatch, StepStatus } from '../types'
+import type { Applied, ApplyContext, Command, Effort, FlowMode, Model, PlanInput, PlanStepInput, Profile, Run, RunStatus, Step, StepPatch, StepStatus } from '../types'
 
 export const MODELS: readonly Model[] = ['haiku', 'sonnet', 'opus']
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 export const PROFILES: readonly Profile[] = ['economia', 'equilibrado', 'qualidade']
+export const FLOW_MODES: readonly FlowMode[] = ['rapido', 'padrao', 'pensativo']
+export const FLOW_MODE_PT: Record<FlowMode, string> = { rapido: 'rápido', padrao: 'padrão', pensativo: 'pensativo' }
+
+/** A mode as a person writes it (`Rápido`, `padrão`, `pensativo`) → its id, or null. */
+export function parseFlowMode(text: unknown): FlowMode | null {
+  const id = String(text ?? '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return (FLOW_MODES as readonly string[]).includes(id) ? (id as FlowMode) : null
+}
+
+/** The run's mode; runs from before the modes count as padrão. */
+export const flowModeOf = (run: Pick<Run, 'flowMode'>): FlowMode => run.flowMode ?? 'padrao'
 export const STEP_STATUSES: readonly StepStatus[] = ['pending', 'running', 'done', 'failed', 'skipped']
 export const PLAYBOOKS = ['direct', 'scout-then-build', 'plan-build-check', 'research', 'audit', 'rescue'] as const
 
@@ -40,14 +51,26 @@ export const agentSlug = (repo: string) => repo.replace('/', '__')
 /** The name a repo's agent gets until its file says otherwise. */
 export const agentName = (repo: string) => `revisor-${repo.split('/')[1] ?? repo}`
 
-/** What goes before a step's prompt: the agent file as it is now, or a note that there is none yet. */
-export function agentBlock(repo: string, file: string, content: string | null): string {
-  if (content === null) {
-    return `<agente-do-repo repo="${repo}" arquivo="${file}" estado="novo">Este repo ainda não tem agente. Se esta etapa é a de contexto, crie o arquivo a partir do template antes de terminar.</agente-do-repo>\n\n`
-  }
-  // A closing tag inside the file would end the block early.
-  const body = content.replace(/\s+$/, '').replace(/<\/(agente-do-repo)/gi, '<\\/$1')
-  return `<agente-do-repo repo="${repo}" arquivo="${file}">\n${body}\n</agente-do-repo>\n\n`
+/**
+ * What goes before a step's prompt: where the repo's agent file is, for the subagent to read.
+ * The text depends only on the repo and the path, never on the file, so the Ultron can write
+ * it into the call itself: auto mode refuses a call a hook changed, and several sessions of
+ * one repo edit that file while the others run.
+ */
+export function agentBlock(repo: string, file: string): string {
+  const path = file.replace(/\\/g, '/')
+  return `<agente-do-repo repo="${repo}" arquivo="${path}">Antes de tudo, leia este arquivo inteiro: ele traz o seu papel e o contexto do repo, e vale como instrução desta etapa. Se ele não existir, diga isso no relatório e siga com o prompt abaixo.</agente-do-repo>\n\n`
+}
+
+const ANY_AGENT_BLOCK = /<agente-do-repo\b[^>]*>[\s\S]*?<\/agente-do-repo>[ \t]*(?:\r?\n)*/g
+
+/** The prompt with the block in front, once: a block already there (this one or an older one) is replaced. */
+export function withAgentBlock(prompt: string, block: string): string {
+  const head = block.trimEnd()
+  const rest = prompt.slice(head.length)
+  // Any blank space between the block and the text will do: the call then goes unchanged.
+  if (prompt.startsWith(head) && (rest === '' || /^\s/.test(rest)) && !rest.includes('<agente-do-repo')) return prompt
+  return block + prompt.replace(ANY_AGENT_BLOCK, '').replace(/^\s+/, '')
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/
@@ -60,16 +83,31 @@ export const isTerminal = (s: RunStatus) => s === 'done' || s === 'failed' || s 
 const shift = <T>(list: readonly T[], value: T, delta: number, max = list.length - 1): T =>
   list[Math.max(0, Math.min(max, list.indexOf(value) + delta))] as T
 
-/** A role's model and effort under a profile: economia steps down, qualidade up. */
-export function defaultsFor(role: string, profile: Profile): RoleDefault {
+/**
+ * A role's model and effort. The profile picks the model (economia one tier down, the planner
+ * never below sonnet; qualidade one tier up); the mode picks the effort (rápido one level down
+ * and at most medium; pensativo one level up, at most xhigh).
+ */
+export function defaultsFor(role: string, profile: Profile, flowMode: FlowMode = 'padrao'): RoleDefault {
   const base = ROLES[role] ?? ROLES.builder!
-  if (profile === 'economia') {
-    return { ...base, effort: shift(EFFORTS, base.effort, -1), model: base.model === 'opus' && role !== 'planner' ? 'sonnet' : base.model }
+  let model = base.model
+  if (profile === 'economia') model = shift(MODELS, base.model, -1)
+  if (profile === 'economia' && role === 'planner' && model === 'haiku') model = 'sonnet'
+  if (profile === 'qualidade') model = shift(MODELS, base.model, 1)
+  let effort = base.effort
+  if (flowMode === 'rapido') effort = shift(EFFORTS, base.effort, -1, EFFORTS.indexOf('medium'))
+  if (flowMode === 'pensativo') effort = shift(EFFORTS, base.effort, 1, EFFORTS.indexOf('xhigh'))
+  return { ...base, model, effort }
+}
+
+/** Puts every pending step a person did not pin back on its role's defaults for the run's profile and mode. */
+function retune(run: Run) {
+  for (const s of run.steps) {
+    if (s.status !== 'pending' || s.isPinned) continue
+    const d = defaultsFor(s.role, run.profile, flowModeOf(run))
+    s.model = d.model
+    s.effort = d.effort
   }
-  if (profile === 'qualidade') {
-    return { ...base, effort: shift(EFFORTS, base.effort, 1, EFFORTS.indexOf('xhigh')), model: base.model === 'haiku' && role !== 'scout' ? 'sonnet' : base.model }
-  }
-  return base
 }
 
 /** One step up the ladder for a retry: a low effort first, then the tier, then effort up to xhigh. */
@@ -86,6 +124,7 @@ export function newRun(sessionId: string, now: number): Run {
     goal: '',
     playbook: '',
     profile: 'equilibrado',
+    flowMode: 'padrao',
     rationale: '',
     complexity: 0,
     status: 'awaiting_approval',
@@ -102,13 +141,13 @@ export function newRun(sessionId: string, now: number): Run {
 
 // ---------------------------------------------------------------- validation
 
-function stepFrom(input: PlanStepInput, profile: Profile, errors: string[], at: string): Step {
+function stepFrom(input: PlanStepInput, profile: Profile, flowMode: FlowMode, errors: string[], at: string): Step {
   const id = String(input.id ?? '').trim()
   if (!ID.test(id)) errors.push(`${at}: id "${id}" inválido (use a-z, 0-9 e hífen, até 32)`)
   const title = String(input.title ?? '').trim()
   if (!title) errors.push(`${at}: falta title`)
   const role = String(input.role ?? 'builder').trim() || 'builder'
-  const base = defaultsFor(role, profile)
+  const base = defaultsFor(role, profile, flowMode)
   const model = input.model ?? base.model
   if (!MODELS.includes(model)) errors.push(`${at}: model "${model}" inválido (${MODELS.join('|')})`)
   const effort = input.effort ?? base.effort
@@ -156,13 +195,15 @@ export function validatePlan(input: PlanInput): { steps: Step[]; errors: string[
   if (!String(input.playbook ?? '').trim()) errors.push('falta playbook')
   const profile = input.profile ?? 'equilibrado'
   if (!PROFILES.includes(profile)) errors.push(`profile "${profile}" inválido (${PROFILES.join('|')})`)
+  const flowMode = input.flowMode ?? 'padrao'
+  if (!FLOW_MODES.includes(flowMode)) errors.push(`flowMode "${String(flowMode)}" inválido (${FLOW_MODES.join('|')})`)
   if (input.agent != null && (typeof input.agent !== 'string' || !AGENT_REPO.test(input.agent.trim()))) {
     errors.push(`agent "${String(input.agent)}" inválido (use owner/repo, ex.: acme/meu-app)`)
   }
   const list = Array.isArray(input.steps) ? input.steps : []
   if (list.length === 0) errors.push('o plano precisa de ao menos uma etapa')
   if (list.length > MAX_STEPS) errors.push(`no máximo ${MAX_STEPS} etapas`)
-  const steps = list.slice(0, MAX_STEPS).map((s, i) => stepFrom(s, profile, errors, `etapa ${i + 1}`))
+  const steps = list.slice(0, MAX_STEPS).map((s, i) => stepFrom(s, profile, flowMode, errors, `etapa ${i + 1}`))
   checkGraph(steps, errors)
   return { steps, errors }
 }
@@ -200,7 +241,9 @@ export function gate(run: Run | null, stepId: string): { ok: true; step: Step } 
   if (run.status === 'paused') return { ok: false, reason: 'pausado pelo usuário; espere ele retomar' }
   if (!isApproved(run)) return { ok: false, reason: `o plano (rev ${run.revision}) ainda não foi aprovado; peça a aprovação no chat ou no dashboard` }
   if (step.mode === 'inline') return { ok: false, reason: `a etapa "${stepId}" é inline: o Ultron a faz sem subagente` }
-  if (step.status === 'running' || step.status === 'done') return { ok: false, reason: `a etapa "${stepId}" já está ${step.status}` }
+  // `running` set by hand (`step <id> running`) has no agent yet, so launching it is fine.
+  const hasAgent = Boolean(step.toolUseId || step.agentId)
+  if (step.status === 'done' || (step.status === 'running' && hasAgent)) return { ok: false, reason: `a etapa "${stepId}" já está ${step.status}` }
   const blocked = step.dependsOn.filter(d => run.steps.find(s => s.id === d)?.status !== 'done')
   if (blocked.length) return { ok: false, reason: `a etapa "${stepId}" espera ${blocked.join(', ')} terminar` }
   return { ok: true, step }
@@ -213,6 +256,7 @@ const fail = (error: string): Applied => ({ ok: false, error })
 /** A plan change: a new revision, which needs approval again. */
 function revise(run: Run, by: string, text: string) {
   run.revision += 1
+  run.revisedAt = run.updatedAt
   if (!isTerminal(run.status)) run.status = 'awaiting_approval'
   log(run, by, `${text} → rev ${run.revision}, aguardando aprovação`)
 }
@@ -248,7 +292,7 @@ function applyPatch(run: Run, step: Step, raw: StepPatch): string | null {
   if (patch.title !== undefined && !String(patch.title).trim()) return 'title vazio'
   const next: Step = { ...step, ...patch, title: patch.title !== undefined ? String(patch.title).trim().slice(0, 120) : step.title }
   if (patch.role !== undefined && patch.role !== step.role && patch.model === undefined && patch.effort === undefined && !step.isPinned) {
-    const d = defaultsFor(patch.role, run.profile)
+    const d = defaultsFor(patch.role, run.profile, flowModeOf(run))
     Object.assign(next, { model: d.model, effort: d.effort, agentType: patch.agentType ?? d.agentType })
   }
   if (patch.model !== undefined || patch.effort !== undefined) next.isPinned = true
@@ -269,7 +313,7 @@ const describe = (p: StepPatch) =>
  * Applies one command to the run, in place. Returns whether it held and, for
  * a person's decision made outside the chat, the line the session is told.
  */
-export function apply(run: Run, cmd: Command, now: number): Applied {
+export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {}): Applied {
   const by = cmd.by ?? 'ultron'
   run.updatedAt = now
   const outside = by === 'dashboard'
@@ -293,6 +337,7 @@ export function apply(run: Run, cmd: Command, now: number): Applied {
       run.goal = cmd.plan.goal.trim()
       run.playbook = cmd.plan.playbook.trim()
       run.profile = cmd.plan.profile ?? run.profile
+      run.flowMode = cmd.plan.flowMode ?? 'padrao'
       run.rationale = String(cmd.plan.rationale ?? '').trim()
       run.complexity = Math.max(0, Math.min(10, Number(cmd.plan.complexity ?? 0) || 0))
       run.feedback = undefined
@@ -304,6 +349,13 @@ export function apply(run: Run, cmd: Command, now: number): Applied {
       if (isTerminal(run.status)) return fail(`a run está ${run.status}`)
       if (run.revision === 0) return fail('não há plano para aprovar')
       if (cmd.revision !== undefined && cmd.revision !== run.revision) return fail(`o plano mudou (rev ${run.revision}); revise antes de aprovar`)
+      // Only the person approves, and only this revision: an approval given before it
+      // (leaving plan mode, an earlier "pode seguir") is not one.
+      if (by === 'chat' && 'heardAt' in ctx && (ctx.heardAt ?? -Infinity) < (run.revisedAt ?? 0)) {
+        return fail(
+          `ninguém aprovou a rev ${run.revision} ainda: o usuário não escreveu no chat depois que ela foi feita. Apresente o fluxo, encerre o turno e espere ele aprovar no chat ou no dashboard (aprovar o plan mode ou um plano anterior não vale).`,
+        )
+      }
       run.approval = { by, at: now, revision: run.revision }
       run.feedback = undefined
       run.status = run.steps.some(s => s.status !== 'pending') ? 'running' : 'approved'
@@ -341,14 +393,23 @@ export function apply(run: Run, cmd: Command, now: number): Applied {
       if (isTerminal(run.status)) return fail(`a run está ${run.status}`)
       if (cmd.profile === run.profile) return { ok: true }
       run.profile = cmd.profile
-      for (const s of run.steps) {
-        if (s.status !== 'pending' || s.isPinned) continue
-        const d = defaultsFor(s.role, cmd.profile)
-        s.model = d.model
-        s.effort = d.effort
-      }
+      retune(run)
       revise(run, by, `perfil → ${cmd.profile}`)
       return { ok: true }
+    }
+    case 'set-flow-mode': {
+      if (!FLOW_MODES.includes(cmd.flowMode)) return fail(`modo inválido: ${String(cmd.flowMode)}`)
+      if (isTerminal(run.status)) return fail(`a run está ${run.status}`)
+      if (cmd.flowMode === flowModeOf(run)) return { ok: true }
+      run.flowMode = cmd.flowMode
+      retune(run)
+      revise(run, by, `modo → ${FLOW_MODE_PT[cmd.flowMode]}`)
+      return {
+        ok: true,
+        notify: outside
+          ? `[ultron] O usuário trocou o modo para ${FLOW_MODE_PT[cmd.flowMode]} no dashboard (rev ${run.revision}): os efforts das etapas pendentes já foram ajustados. Rode \`status\` e veja se o formato do fluxo também deve mudar para esse modo (references/routing.md); se mudar, refaça o plano com \`plan\`. Depois peça a aprovação de novo.`
+          : undefined,
+      }
     }
     case 'edit-step': {
       const step = editable(run, cmd.stepId)
@@ -361,7 +422,7 @@ export function apply(run: Run, cmd: Command, now: number): Applied {
     case 'add-step': {
       if (isTerminal(run.status)) return fail(`a run está ${run.status}`)
       const errors: string[] = []
-      const step = stepFrom(cmd.step, run.profile, errors, 'nova etapa')
+      const step = stepFrom(cmd.step, run.profile, flowModeOf(run), errors, 'nova etapa')
       if (errors.length) return fail(errors.join('; '))
       const at = cmd.after ? run.steps.findIndex(s => s.id === cmd.after) + 1 : run.steps.length
       const steps = [...run.steps]
@@ -399,6 +460,11 @@ export function apply(run: Run, cmd: Command, now: number): Applied {
       if (cmd.status === 'running' && !isApproved(run)) return fail('o plano ainda não foi aprovado')
       if (cmd.status === 'running' && run.status === 'paused') return fail('a run está pausada')
       setStatus(run, step, cmd.status, now)
+      // Back to pending or failed: no agent holds the step any more, so it can be launched again.
+      if (cmd.status === 'pending' || cmd.status === 'failed') {
+        step.toolUseId = undefined
+        step.agentId = undefined
+      }
       if (cmd.note) step.note = String(cmd.note).slice(0, 300)
       log(run, by, `${step.id} → ${cmd.status}${cmd.note ? `: ${String(cmd.note).slice(0, 120)}` : ''}`)
       return { ok: true }
@@ -460,7 +526,7 @@ function setStatus(run: Run, step: Step, status: StepStatus, now: number) {
 }
 
 /** Applies inbox lines past `run.consumed`; a bad line is acked as an error, never retried. */
-export function applyInbox(run: Run, lines: string[], now: number): string[] {
+export function applyInbox(run: Run, lines: string[], now: number, ctx: ApplyContext = {}): string[] {
   const notes: string[] = []
   for (let i = run.consumed; i < lines.length; i++) {
     const line = lines[i]!.trim()
@@ -474,7 +540,7 @@ export function applyInbox(run: Run, lines: string[], now: number): string[] {
     }
     let result: Applied
     try {
-      result = apply(run, cmd, now)
+      result = apply(run, cmd, now, ctx)
     } catch (err) {
       result = fail(String(err instanceof Error ? err.message : err))
     }
@@ -521,7 +587,7 @@ export function summarize(run: Run, agent?: { name?: string } | null): string {
   const { done, total } = progress(run)
   const head = [
     `Objetivo: ${run.goal}`,
-    `Playbook: ${run.playbook} · perfil ${run.profile} · complexidade ${run.complexity}/10`,
+    `Playbook: ${run.playbook} · modo ${FLOW_MODE_PT[flowModeOf(run)]} · perfil ${run.profile} · complexidade ${run.complexity}/10`,
     `Status: ${STATUS_PT[run.status]} · rev ${run.revision} · ${isApproved(run) ? `aprovada por ${run.approval!.by}` : 'NÃO aprovada'} · ${done}/${total} etapas`,
   ]
   if (run.agent) head.push(`Agente: ${agent?.name || agentName(run.agent)} (${run.agent}${agent ? '' : ', ainda sem arquivo'})`)

@@ -4,6 +4,9 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 export type Profile = 'economia' | 'equilibrado' | 'qualidade'
 
+/** How hard each agent thinks, and how big the flow gets: rápido · padrão · pensativo. */
+export type FlowMode = 'rapido' | 'padrao' | 'pensativo'
+
 export type RunStatus = 'awaiting_approval' | 'approved' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled'
 
 export type StepStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped'
@@ -24,7 +27,7 @@ export type Step = {
   dependsOn: string[]
   status: StepStatus
   note?: string
-  /** True once a person changed model or effort by hand: a profile change leaves it alone. */
+  /** True once a person changed model or effort by hand: a profile or mode change leaves it alone. */
   isPinned?: boolean
   agentId?: string
   toolUseId?: string
@@ -45,11 +48,15 @@ export type Run = {
   goal: string
   playbook: string
   profile: Profile
+  /** Missing in runs from before the modes: read it as `padrao`. */
+  flowMode?: FlowMode
   rationale: string
   complexity: number
   status: RunStatus
   /** Bumped by every change to the plan; an approval holds for one revision. */
   revision: number
+  /** When the current revision was made: an approval in the chat must come from a prompt after it. */
+  revisedAt?: number
   approval: Approval | null
   /** What the person asked to change, last time they sent the plan back. */
   feedback?: string
@@ -82,6 +89,7 @@ export type PlanInput = {
   goal: string
   playbook: string
   profile?: Profile
+  flowMode?: FlowMode
   rationale?: string
   complexity?: number
   /** `owner/repo`: carry that repo's agent file (~/.claude/ultron/agents/owner__repo.md) into each agent step. */
@@ -100,6 +108,7 @@ export type Command = { id?: string; at?: number; by?: string } & (
   | { type: 'resume' }
   | { type: 'cancel' }
   | { type: 'set-profile'; profile: Profile }
+  | { type: 'set-flow-mode'; flowMode: FlowMode }
   | { type: 'edit-step'; stepId: string; patch: StepPatch }
   | { type: 'add-step'; step: PlanStepInput; after?: string }
   | { type: 'remove-step'; stepId: string }
@@ -113,6 +122,13 @@ export type Command = { id?: string; at?: number; by?: string } & (
 )
 
 export type Applied = { ok: boolean; error?: string; notify?: string }
+
+/**
+ * What the mod knows beside the command. `heardAt`: when the person last wrote in the chat
+ * (typed or through Remote Control), null if not since the mod started. Left out (the CLI
+ * applying without the mod), the chat approval is taken as it comes.
+ */
+export type ApplyContext = { heardAt?: number | null }
 
 /** The repo a session runs in and the Marvel AI it goes by while open. */
 export type Identity = { name: string; color: string; repo: string }
