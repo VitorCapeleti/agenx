@@ -119,12 +119,16 @@ O mod registra toda sessão interativa do Claude Code (não as rodadas com `clau
 
 A memória de longo prazo do Ultron: um cofre de notas markdown em `~/.claude/ultron/cerebro/`, compatível com o Obsidian (dá para abrir a pasta como cofre).
 
+![Uma nota do cérebro com backlinks, links e tags](docs/cerebro-nota.png)
+
 - **Estrutura:** uma pasta por repositório (`<repo>/Projetos`, `Bug`, `Conceitos`, `Decisões`, o hub `<repo>.md` e o `Agente revisor.md`). Na raiz fica o que vale para todos: `Conceitos/`, `Insights/`, `Templates/`, `Regras do cérebro.md` e o índice `Cérebro.md`. Na primeira vez, o Ultron cria o cofre a partir de [`skills/ultron/references/cerebro/`](skills/ultron/references/cerebro/).
 - **Quem usa:** só o Ultron lê e escreve. Os subagentes recebem dele só os trechos que servem à etapa. A exceção é a etapa de contexto da revisão de PR, que atualiza o `Agente revisor.md`.
 - **Leitura pontual:** no Setup, o hub do repositório e uma busca (`brain search <termos>`), lendo só o que muda o plano, de preferência por seção (`brain read <nota> --section <seção>`). Ele nunca vaga pelo cofre.
 - **Escrita por gatilho:** bug investigado, decisão com alternativas, conceito, insight entre repositórios e algo não óbvio do ambiente viram nota quando o fato se confirma. No fechamento de todo fluxo há uma passada obrigatória: o que faltou, mais uma linha no Registro do hub. O relatório final lista as notas criadas ou atualizadas, e o diário de bordo do fluxo mostra as notas lidas e escritas.
 - **No dashboard:** a aba **Cérebro** tem a árvore de pastas, a nota renderizada e o botão Editar. Ao salvar, o dashboard avisa se a nota mudou desde que você a abriu, em vez de gravar por cima. Também tem busca, backlinks, links, tags e o grafo (`#/cerebro?grafo`). Dá para criar notas pelos templates, criar pastas, renomear (os `[[links]]` acompanham) e mandar para a lixeira do cofre (`.trash/`, sem apagar). Na tela de um fluxo, "Cérebro do repo" abre o hub do repositório.
 - **Já tem um cofre num repositório?** Mova-o para `cerebro/<repo>/` e, se quiser manter o caminho antigo, deixe no lugar um link simbólico (ou junction, no Windows) para a pasta nova.
+
+![O grafo do cérebro](docs/cerebro-grafo.png)
 
 ## O fluxo
 
