@@ -40,18 +40,19 @@ Grave os dois no plano (`"flowMode"`, `"profile"`). Ao apresentar, mostre `Modo:
 - `agents` → rode `<CLI> agents` e resuma os repos conhecidos (agente, última revisão, PRs). Fim.
 - `stop` → rode `<CLI> cancel` e resuma o que já foi feito. Fim.
 - vazio, com run ativa (`CURRENT_RUN` diferente de `none`) → rode `<CLI> status` e continue do passo em que a run está (gate ou execução).
-- `revisar [PR]` (ou pedido em linguagem natural com repo e número, como "revise o pr 123 do repositorio X", ou um link de PR) → cada repo tem o seu agente revisor (`agents/<owner>__<repo>.md`, que cada etapa lê pelo `AGENT_BLOCK` no início do prompt). Faça o passo 1 do Setup (`init` se `FIRST_RUN: yes`), siga [references/review.md](references/review.md) no lugar dos passos 2–3 e use o template `${CLAUDE_PLUGIN_ROOT}/skills/ultron/references/plans/review-pr.json` (troque os placeholders `<owner/repo>` do `agent` e do `goal`, `<N>` e `<título>`, e ajuste o plano como o playbook manda). Depois, passos 4–6 do Setup (gravar com `plan --file`, apresentar, gate), execução e fechamento normais, com as exceções do playbook.
+- `revisar [PR]` (ou pedido em linguagem natural com repo e número, como "revise o pr 123 do repositorio X", ou um link de PR) → cada repo tem o seu agente revisor (`cerebro/<repo>/Agente revisor.md`, que cada etapa lê pelo `AGENT_BLOCK` no início do prompt). Faça o passo 1 do Setup (`init` se `FIRST_RUN: yes`), siga [references/review.md](references/review.md) no lugar dos passos 3–4, e faça o passo 2 (cérebro) assim que souber o repositório da PR, com `--repo <owner/repo>` em `brain search` e `brain read`, e use o template `${CLAUDE_PLUGIN_ROOT}/skills/ultron/references/plans/review-pr.json` (troque os placeholders `<owner/repo>` do `agent` e do `goal`, `<N>` e `<título>`, e ajuste o plano como o playbook manda). Depois, passos 5–7 do Setup (gravar com `plan --file`, apresentar, gate), execução e fechamento normais, com as exceções do playbook.
 - qualquer outro texto → é a tarefa: siga o setup abaixo.
 
 ## Setup
 
 1. **Primeira vez.** Se `FIRST_RUN: yes`, rode `<CLI> init` e diga ao usuário, em uma linha, que a configuração foi criada, que o perfil padrão é `equilibrado` e que o modo é escolhido por você a cada tarefa (`init --mode <m>` fixa um).
-2. **Entender.** Leia o suficiente do repositório para saber o escopo: quantos arquivos, quais áreas, se há testes. Busca rápida sua, sem subagente. Pronto quando você consegue dar uma nota de complexidade 0–10 e dizer por quê.
-3. **Classificar e montar o fluxo** seguindo [references/routing.md](references/routing.md): sinais → nota → modo (se não foi pedido nem fixado) → playbook → etapas no formato do modo. Modelo, effort e agentType saem do papel, do perfil e do modo (`<CLI> roles` mostra a tabela): não os escreva nas etapas, a menos que tenha um motivo, e o motivo vai no `title` ou no `rationale`. Pronto quando toda etapa tem `id`, `title`, `role`, `wave` e as dependências apontam para ondas anteriores.
+2. **Consultar o cérebro** (ver "Cérebro" abaixo): o hub do repositório e uma busca com os termos da tarefa. Pronto quando você sabe o que o cérebro já sabe sobre ela, ou que não sabe nada.
+3. **Entender.** Leia o suficiente do repositório para saber o escopo: quantos arquivos, quais áreas, se há testes. Busca rápida sua, sem subagente; não refaça o que o cérebro já respondeu. Pronto quando você consegue dar uma nota de complexidade 0–10 e dizer por quê.
+4. **Classificar e montar o fluxo** seguindo [references/routing.md](references/routing.md): sinais → nota → modo (se não foi pedido nem fixado) → playbook → etapas no formato do modo. Modelo, effort e agentType saem do papel, do perfil e do modo (`<CLI> roles` mostra a tabela): não os escreva nas etapas, a menos que tenha um motivo, e o motivo vai no `title` ou no `rationale`. Pronto quando toda etapa tem `id`, `title`, `role`, `wave` e as dependências apontam para ondas anteriores.
    - Playbook `direct`: grave mesmo assim um plano de uma etapa `mode: "inline"` (a jornada aparece no painel) e diga em uma linha por que não vale delegar.
-4. **Gravar.** Escreva o JSON com a ferramenta Write num arquivo temporário (no seu scratchpad, se houver) e rode `<CLI> plan --file <arquivo>`. Se a CLI recusar, corrija os erros que ela listar e grave de novo.
-5. **Apresentar** no chat: a linha de modo e perfil, uma tabela `onda | etapa | papel | execução | modelo/effort`, a justificativa do playbook em 1–2 frases, e o link `DASHBOARD`. Termine perguntando: aprovar, pedir mudanças aqui, ou editar no dashboard.
-6. **Gate.** Encerre o turno e espere. Nada de lançar etapa antes da aprovação: o mod nega qualquer Agent com tag enquanto a revisão atual não estiver aprovada.
+5. **Gravar.** Escreva o JSON com a ferramenta Write num arquivo temporário (no seu scratchpad, se houver) e rode `<CLI> plan --file <arquivo>`. Se a CLI recusar, corrija os erros que ela listar e grave de novo.
+6. **Apresentar** no chat: a linha de modo e perfil, uma tabela `onda | etapa | papel | execução | modelo/effort`, a justificativa do playbook em 1–2 frases, e o link `DASHBOARD`. Termine perguntando: aprovar, pedir mudanças aqui, ou editar no dashboard.
+7. **Gate.** Encerre o turno e espere. Nada de lançar etapa antes da aprovação: o mod nega qualquer Agent com tag enquanto a revisão atual não estiver aprovada.
 
 ## Gate de aprovação
 
@@ -74,7 +75,7 @@ Repita para cada onda, em ordem:
    - `description`: `ultron:<id> <título curto>` — a **tag** liga a chamada à etapa;
    - `subagent_type`, `model` e `effort`: exatamente os da etapa. O mod impõe os valores do plano, mas no modo automático uma chamada que o hook altera é recusada; acertando de primeira, ela passa sem alteração;
    - com `agent` no plano, o `prompt` começa pelo `AGENT_BLOCK` que o `status` imprime, copiado igual;
-   - `prompt`: o objetivo da etapa, o critério de pronto, os caminhos que ela pode tocar, o que já se sabe das ondas anteriores, e as regras: não fazer commit, push nem PR; não lançar subagentes; responder com um resumo do que fez e do que verificou.
+   - `prompt`: o objetivo da etapa, o critério de pronto, os caminhos que ela pode tocar, o que já se sabe das ondas anteriores, os **trechos do cérebro que servem a esta etapa** (só eles, com o caminho da nota), e as regras: não fazer commit, push nem PR; não lançar subagentes; não ler nem escrever no cérebro (`~/.claude/ultron/cerebro/`, salvo o arquivo do `AGENT_BLOCK`); responder com um resumo do que fez e do que verificou, incluindo o que descobriu que vale guardar (causa de bug, escolha feita e alternativas, armadilha de ambiente).
    Etapas que escrevem arquivos na mesma onda precisam de caminhos disjuntos; se colidirem, rode-as em ondas separadas.
    Não marque etapas `agent` como `running` pela CLI: o mod marca quando o agente parte.
    Se o modo automático recusar uma chamada dizendo que um hook mudou a entrada, reenvie uma vez com a entrada que a recusa mostra, igual. Recusou de novo: pare e conte ao usuário.
@@ -84,6 +85,26 @@ Repita para cada onda, em ordem:
 
 A onda está pronta quando toda etapa dela está `done` ou `skipped`.
 
+## Cérebro
+
+O cérebro (`BRAIN` de `<CLI> session`) é a sua memória de longo prazo: um cofre de notas markdown, uma pasta por repositório (`BRAIN_REPO`) e notas que valem para todos na raiz. O usuário lê e edita pela aba Cérebro do dashboard. Só você lê e escreve nele; os subagentes recebem de você os trechos que servem à etapa.
+
+**Ler é pontual.** No Setup: o hub (`<CLI> brain read <hub> --section Visão`, e outra seção só se a tarefa pedir) e **uma** busca: `<CLI> brain search <termos da tarefa>` (módulo, classe, erro, conceito, issue). Leia só o que a busca trouxe e muda o plano, de preferência por seção (`brain read <nota> --section "<Seção>"`); três notas bastam quase sempre. Nunca abra notas para conhecer o cofre. Antes de investigar um bug, busque o sintoma; antes de propor uma decisão, busque decisões.
+
+**Escrever é quando o fato se confirma**, com Write/Edit direto no `.md`, seguindo `Regras do cérebro.md` na raiz do cofre (leia uma vez por sessão as seções "Escrever: quando o fato se confirma" e "Como escrever"):
+
+- bug investigado → `<repo>/Bug/Bug <sintoma>.md`;
+- escolha técnica com alternativas → `<repo>/Decisões/Decisão <escolha>.md`;
+- conceito que vai voltar → `<repo>/Conceitos/` ou, se vale para qualquer repo, `Conceitos/` na raiz;
+- aprendizado que serve a outros repositórios → `Insights/Insight <aprendizado>.md`;
+- algo não óbvio do ambiente → no conceito ou no hub da área.
+
+Os modelos estão em `Templates/`. Busque antes de criar: se a nota existe, atualize. Toda nota linka o hub, e o hub linka de volta.
+
 ## Fechamento
 
-Quando não sobrar etapa pendente: integre e verifique o resultado (rode os testes do projeto se houver), depois `<CLI> finish --summary "<2–3 frases>"` (ou `finish --failed`). Responda com: o que foi feito, etapas com modelo/effort usados, o que você verificou, e o que ficou para o usuário.
+Quando não sobrar etapa pendente: integre e verifique o resultado (rode os testes do projeto se houver).
+
+**Passada no cérebro, sempre:** grave o que a jornada confirmou e ainda não está lá (pelos gatilhos acima, a partir do que você e os subagentes descobriram) e acrescente uma linha no `## Registro` do hub do repositório (`- AAAA-MM-DD: <o que foi feito>, <PR ou issue>`). Uma jornada que não ensinou nada novo só ganha a linha no Registro.
+
+Depois `<CLI> finish --summary "<2–3 frases>"` (ou `finish --failed`). Responda com: o que foi feito, etapas com modelo/effort usados, o que você verificou, as notas do cérebro criadas ou atualizadas, e o que ficou para o usuário.

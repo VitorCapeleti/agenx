@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // CLI do Ultron: o que a skill /ultron chama via Bash para gravar e consultar a run.
 //   node ultron.mjs <comando> [args] --session <id>
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { AGENT_REPO, EFFORTS, FLOW_MODES, FLOW_MODE_PT, agentBlock, MODELS, PROFILES, ROLES, agentName, defaultsFor, escalate, parseFlowMode, summarize, validatePlan } from '../core/run-core.ts'
-import { AGENTS_DIR, HOME, agentFile, ensureConfig, listAgents, modAlive, readAgent, readConfig, readRun, submit } from './lib/store.mjs'
+import { AGENT_REPO, EFFORTS, brainFolder, FLOW_MODES, FLOW_MODE_PT, agentBlock, MODELS, PROFILES, ROLES, agentName, defaultsFor, escalate, parseFlowMode, summarize, validatePlan } from '../core/run-core.ts'
+import { HOME, agentFile, enqueue, ensureConfig, listAgents, migrateAgents, modAlive, readAgent, readConfig, readJson, readRun, submit } from './lib/store.mjs'
+import { BRAIN_DIR, ensureAgentRepos, ensureBrain, ensureRepo, findNote, search as searchBrain, section } from './lib/brain.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const AGENT_TEMPLATE = join(ROOT, 'skills', 'ultron', 'references', 'agent-template.md')
@@ -35,8 +36,15 @@ Uso: node ultron.mjs <comando> [args] --session <id>
   pause | resume | cancel
   finish [--failed] [--summary "..."]
   dashboard [--no-open]         sobe o dashboard local e abre o navegador
-  agents                        lista os agentes de repo em ~/.claude/ultron/agents/ (não pede --session)
+  agents                        lista os agentes revisores (no cérebro, cerebro/<repo>/Agente revisor.md; não pede --session)
+  brain where [--repo r]        o cérebro e a pasta do repositório desta sessão (cria o que faltar)
+  brain search <termos> [--repo r | --all] [--limit n]
+                                as notas que melhor batem, com os trechos; leia só o que servir
+  brain read <nota> [--section "Seção"]
+                                uma nota (caminho ou nome), ou só uma seção dela
   agent <owner/repo> [--init]   caminho e estado do agente do repo; --init cria do template se não existir
+                                as issues atribuídas a você: livres, em andamento, em revisão, impedidas e o
+                                que anda em paralelo; num repo com Spec Kit, as tarefas prontas do tasks.md
 `
 
 function parse(argv) {
@@ -89,6 +97,35 @@ async function send(cmd, { quiet = false } = {}) {
   if (!r.ok) die(r.error ?? 'falhou')
   if (!quiet) console.log(describeRun(r.run))
   return r
+}
+
+/** The repo this call is about: --repo, the session's (from its presence file), else the git repo here; null outside git. */
+function currentRepo() {
+  if (typeof flags.repo === 'string' && flags.repo.trim()) return flags.repo.trim()
+  const sid = flags.session || process.env.ULTRON_SESSION
+  if (typeof sid === 'string' && /^[\w-]{1,80}$/.test(sid)) {
+    const info = readJson(join(HOME, 'sessions', `${sid}.json`), null)
+    if (info?.repo?.key) return info.repo.key
+  }
+  try {
+    const url = execFileSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    const m = /[:/]([^/:]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url)
+    if (m) return `${m[1]}/${m[2]}`
+  } catch {}
+  try {
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    if (top) return top.split(/[\\/]/).pop()
+  } catch {}
+  return null
+}
+
+/** Puts a line about the brain in the journey's log, when this session has a run. */
+function logBrain(action, note) {
+  const sid = flags.session || process.env.ULTRON_SESSION
+  if (typeof sid !== 'string' || !/^[\w-]{1,80}$/.test(sid)) return
+  try {
+    if ((readRun(sid)?.revision ?? 0) > 0) enqueue(sid, { type: 'brain', action, note })
+  } catch {}
 }
 
 /** The block that opens every agent step's prompt, on one line, to be copied as it is. */
@@ -183,6 +220,15 @@ switch (command) {
     // What only the person knows (their org, where their clones live, their review style) stays local.
     const cfg = readConfig()
     const localComment = join(HOME, 'review-comment.md')
+    // The brain is ready before the first look: root, the repo's folder and hub, the agents moved in.
+    let brainRepo = null
+    try {
+      ensureBrain()
+      migrateAgents()
+      ensureAgentRepos()
+      const repo = currentRepo()
+      if (repo) brainRepo = ensureRepo(repo)
+    } catch {}
     console.log(
       [
         `SESSION_ID: ${sid}`,
@@ -195,6 +241,8 @@ switch (command) {
         `DEFAULT_OWNER: ${typeof cfg.defaultOwner === 'string' && cfg.defaultOwner ? cfg.defaultOwner : 'none'}`,
         `REPOS_DIR: ${typeof cfg.reposDir === 'string' && cfg.reposDir ? cfg.reposDir : 'none'}`,
         `REVIEW_COMMENT: ${existsSync(localComment) ? localComment : join(ROOT, 'skills', 'ultron', 'references', 'review-comment.md')}`,
+        `BRAIN: ${BRAIN_DIR}`,
+        `BRAIN_REPO: ${brainRepo ? `${brainRepo.folder} · hub ${brainRepo.hub}` : 'none (fora de um repositório git: só a raiz do cérebro)'}`,
       ].join('\n'),
     )
     break
@@ -314,9 +362,11 @@ switch (command) {
     break
   }
   case 'agents': {
+    migrateAgents()
+    ensureAgentRepos()
     const agents = listAgents()
     if (!agents.length) {
-      console.log(`nenhum agente em ${AGENTS_DIR}`)
+      console.log(`nenhum agente revisor em ${BRAIN_DIR}`)
       break
     }
     for (const a of agents) {
@@ -327,10 +377,11 @@ switch (command) {
   case 'agent': {
     const repo = String(args[0] ?? '').trim()
     if (!AGENT_REPO.test(repo)) die('agent <owner/repo> [--init]')
+    migrateAgents()
     const file = agentFile(repo)
     const exists = existsSync(file)
     if (!exists && flags.init) {
-      mkdirSync(AGENTS_DIR, { recursive: true })
+      ensureRepo(repo)
       // `wx`: never over a file someone else wrote meanwhile.
       writeFileSync(file, agentDraft(repo), { flag: 'wx' })
     }
@@ -339,6 +390,53 @@ switch (command) {
     console.log(`AGENT_BLOCK: ${blockLine(repo)}`)
     if (!exists) console.log(flags.init ? `Criado ${existsSync(AGENT_TEMPLATE) ? 'a partir do template' : 'com o mínimo (template não encontrado)'}.` : 'O arquivo ainda não existe; rode com --init para criar.')
     break
+  }
+  case 'brain': {
+    const sub = args[0]
+    ensureBrain()
+    if (sub === 'where' || sub === 'init' || sub === undefined) {
+      const repo = currentRepo()
+      const r = repo ? ensureRepo(repo) : null
+      console.log(`BRAIN: ${BRAIN_DIR}`)
+      console.log(`RULES: ${join(BRAIN_DIR, 'Regras do cérebro.md')}`)
+      console.log(`REPO: ${repo ?? 'none'}`)
+      console.log(`REPO_FOLDER: ${r ? join(BRAIN_DIR, r.folder) : 'none'}`)
+      console.log(`HUB: ${r ? join(BRAIN_DIR, r.hub) : join(BRAIN_DIR, 'Cérebro.md')}`)
+      break
+    }
+    if (sub === 'search') {
+      const query = args.slice(1).join(' ').trim()
+      if (!query) die('brain search <termos>')
+      const repo = flags.all ? null : currentRepo()
+      const limit = Math.max(1, Math.min(20, Number(flags.limit) || 6))
+      const hits = searchBrain(query, { scope: repo ? brainFolder(repo) : 'all', limit })
+      logBrain('buscou', `"${query.slice(0, 80)}" → ${hits.length} nota(s)`)
+      if (!hits.length) {
+        console.log(`nada no cérebro para "${query}"${repo ? ` (em ${brainFolder(repo)}/ e na raiz; --all busca em todos)` : ''}`)
+        break
+      }
+      for (const h of hits) {
+        console.log(`${h.path}  [${[h.tipo, h.status].filter(Boolean).join(' · ') || 'nota'}] score ${h.score}`)
+        for (const l of h.lines) console.log(`    ${l}`)
+      }
+      console.log('\nLeia só o que serve à tarefa: brain read <caminho> [--section "Seção"]')
+      break
+    }
+    if (sub === 'read') {
+      const name = args.slice(1).join(' ').trim()
+      if (!name) die('brain read <nota> [--section "Seção"]')
+      const repo = currentRepo()
+      const path = findNote(name, repo ? `${brainFolder(repo)}/x.md` : undefined)
+      if (!path) die(`nota não encontrada: ${name} (use brain search)`)
+      const text = readFileSync(join(BRAIN_DIR, ...path.split('/')), 'utf8')
+      const wanted = typeof flags.section === 'string' ? section(text, flags.section) : null
+      if (typeof flags.section === 'string' && wanted === null) die(`seção "${flags.section}" não existe em ${path}`)
+      logBrain('leu', wanted ? `${path}#${flags.section}` : path)
+      console.log(`# ${path}\n`)
+      console.log(wanted ?? text)
+      break
+    }
+    die('brain <where | search <termos> | read <nota>>')
   }
   default:
     die(`comando desconhecido: ${command}\n\n${HELP}`)

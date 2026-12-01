@@ -18,6 +18,7 @@
       <nav class="tabs" aria-label="Seções">
         <a href="#/sessoes" id="tab-sessions" class="tab">Sessões <span id="count-alive" class="count">0</span></a>
         <a href="#/finalizadas" id="tab-finished" class="tab">Finalizadas <span id="count-done" class="count">0</span></a>
+        <a href="#/cerebro" id="tab-brain" class="tab">Cérebro</a>
       </nav>
       <div class="top-right">
         <span id="live" class="pill pill-muted" title="Conexão com o dashboard">● offline</span>
@@ -218,6 +219,66 @@
               </aside>
             </div>
           </div>
+        </section>
+
+        <!-- Cérebro: the Ultron's vault of notes, Obsidian style -->
+        <section id="view-brain" class="view brain" hidden>
+          <aside class="brain-side panel">
+            <div class="brain-tools">
+              <input id="brain-q" type="search" placeholder="Buscar no cérebro (texto, nome, #tag)" aria-label="Buscar no cérebro" />
+              <div class="brain-buttons">
+                <button id="brain-new-note" class="btn btn-ghost btn-xs" type="button">+ Nota</button>
+                <button id="brain-new-folder" class="btn btn-ghost btn-xs" type="button">+ Pasta</button>
+                <button id="brain-graph-btn" class="btn btn-ghost btn-xs" type="button">Grafo</button>
+              </div>
+            </div>
+            <form id="brain-form" class="brain-form" hidden></form>
+            <nav id="brain-tree" class="brain-tree" aria-label="Notas do cérebro"></nav>
+          </aside>
+
+          <div class="brain-main panel">
+            <div id="brain-empty" class="brain-empty">
+              <canvas id="brain-holo" class="brain-holo" aria-hidden="true"></canvas>
+              <h2>Cérebro do Ultron</h2>
+              <p id="brain-empty-caption" class="muted"></p>
+            </div>
+
+            <article id="brain-note" class="brain-note" hidden>
+              <header class="brain-note-head">
+                <div id="brain-crumbs" class="brain-crumbs"></div>
+                <div class="brain-actions">
+                  <button id="brain-edit" class="btn btn-xs" type="button">Editar</button>
+                  <button id="brain-rename" class="btn btn-ghost btn-xs" type="button">Renomear</button>
+                  <button id="brain-trash" class="btn btn-ghost btn-xs" type="button">Lixeira</button>
+                  <button id="brain-cancel" class="btn btn-ghost btn-xs" type="button" hidden>Cancelar</button>
+                  <button id="brain-save" class="btn btn-primary btn-xs" type="button" hidden>Salvar</button>
+                </div>
+              </header>
+              <div id="brain-conflict" class="brain-conflict" hidden>
+                A nota mudou desde que você abriu (o Ultron pode ter escrito nela), e nada foi gravado.
+                <button id="brain-reload" class="btn btn-xs" type="button">Ver a versão nova, mantendo o meu texto</button>
+              </div>
+              <div id="brain-view" class="brain-view md"></div>
+              <textarea id="brain-editor" class="brain-editor" spellcheck="false" hidden aria-label="Markdown da nota"></textarea>
+            </article>
+
+            <div id="brain-graph" class="brain-graph" hidden>
+              <div class="brain-graph-head">
+                <select id="brain-graph-scope" aria-label="O que o grafo mostra"></select>
+                <span id="brain-graph-caption" class="muted small"></span>
+              </div>
+              <canvas id="brain-graph-canvas" class="brain-graph-canvas"></canvas>
+            </div>
+          </div>
+
+          <aside id="brain-links" class="brain-links panel" hidden>
+            <h2>Backlinks</h2>
+            <ul id="brain-backlinks" class="brain-linklist"></ul>
+            <h2>Links</h2>
+            <ul id="brain-outlinks" class="brain-linklist"></ul>
+            <h2>Tags</h2>
+            <div id="brain-tags" class="brain-tags"></div>
+          </aside>
         </section>
       </main>
 

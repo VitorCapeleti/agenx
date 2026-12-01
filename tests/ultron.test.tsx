@@ -181,13 +181,25 @@ test('an approval in the chat needs a word from the person after the plan was ma
   expect(saved.approval.by).toBe('chat')
 })
 
-const AGENT_FILE = `${HOME}/.claude/ultron/agents/acme__meu-app.md`
+test('a note the Ultron writes in its brain during a flow goes into the journey’s log', async ($, on) => {
+  const { files } = world(on, { [RUN]: JSON.stringify(run()) })
+  await activate($)
+  await $.tool.call({ tool: 'Write', file_path: 'C:\\Users\\tester\\.claude\\ultron\\cerebro\\app\\Bug\\Bug o login cai.md', content: '# Bug' })
+  await $.tool.call({ tool: 'Edit', file_path: `${HOME}/.claude/ultron/cerebro/Conceitos/Cache.md`, old_string: 'a', new_string: 'b' })
+  await $.tool.call({ tool: 'Write', file_path: 'C:/proj/app/README.md', content: 'x' })
+  const texts = JSON.parse(files[RUN]!).events.map((e: { text: string }) => e.text)
+  expect(texts).toContain('cérebro: escreveu app/Bug/Bug o login cai.md')
+  expect(texts).toContain('cérebro: escreveu Conceitos/Cache.md')
+  expect(texts.some((t: string) => t.includes('README'))).toBe(false)
+})
+
+const AGENT_FILE = `${HOME}/.claude/ultron/cerebro/meu-app/Agente revisor.md`
 
 const BLOCK = `<agente-do-repo repo="acme/meu-app" arquivo="${AGENT_FILE}">Antes de tudo, leia este arquivo inteiro: ele traz o seu papel e o contexto do repo, e vale como instrução desta etapa. Se ele não existir, diga isso no relatório e siga com o prompt abaixo.</agente-do-repo>`
 const withAgent = (steps = [step('build', 1)]) => JSON.stringify(run({ agent: 'acme/meu-app', steps }))
 
 test('a run with a repo agent puts the block that points at the agent file before the step’s prompt', async ($, on) => {
-  const { prompts, files } = world(on, { [RUN]: withAgent(), [AGENT_FILE]: '---\nname: revisor-meu-app\n---\nOlhe o módulo de pagamentos.\n' })
+  const { prompts, files } = world(on, { [RUN]: withAgent(), [AGENT_FILE]: '---\nname: revisor-meu-app\n---\nOlhe o módulo fiscal.\n' })
   await activate($)
   await $.tool.call({ tool: 'Agent', description: 'ultron:build Revisar', prompt: 'Revise a PR 42.' })
   expect(prompts).toEqual([`${BLOCK}\n\nRevise a PR 42.`])

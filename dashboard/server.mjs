@@ -9,11 +9,12 @@ import { fileURLToPath } from 'node:url'
 import { EFFORTS, FLOW_MODES, FLOW_MODE_PT, MODELS, PLAYBOOKS, PROFILES, ROLES, TIER_WEIGHT, defaultsFor, parseFlowMode } from '../core/run-core.ts'
 import { HOME, listRuns, modAlive, paths, readAgent, readConfig, readJson, readRun, submit, writeJsonAtomic } from '../bin/lib/store.mjs'
 import { cleanTask, isBusy, listSessions, openInTerminal, queueTask, readSession, taskFile } from '../bin/lib/sessions.mjs'
+import * as brain from '../bin/lib/brain.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.ULTRON_PORT) || Number(readConfig().port) || 4477
 const IDLE_MS = 30 * 60_000
-const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/sprite.js': 'sprite.js', '/holo.js': 'holo.js' }
+const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/sprite.js': 'sprite.js', '/holo.js': 'holo.js', '/brain.js': 'brain.js', '/markdown.js': 'markdown.js', '/brain-holo.js': 'brain-holo.js' }
 /** Ultron's lines live in core/ for the mod too; the browser gets them with the types stripped. */
 const QUOTES = (() => {
   try {
@@ -127,13 +128,13 @@ function isTrusted(req) {
   return allowed.includes(host) && origin !== undefined && allowed.includes(origin) && /^application\/json\b/.test(req.headers['content-type'] ?? '')
 }
 
-function body(req) {
+function body(req, max = 256_000) {
   return new Promise((resolve, reject) => {
     let size = 0
     const chunks = []
     req.on('data', c => {
       size += c.length
-      if (size > 256_000) reject(new Error('corpo grande demais'))
+      if (size > max) reject(new Error('corpo grande demais'))
       else chunks.push(c)
     })
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
@@ -179,6 +180,39 @@ function stream(req, res, sid) {
   })
 }
 
+// ---------------------------------------------------------------- the brain
+
+/** The vault's notes for the Cérebro tab: read anything in it, write only notes, delete only to its trash. */
+async function brainApi(req, res, url, path) {
+  brain.ensureBrain()
+  const answer = r => json(res, r.error ? (r.conflict ? 409 : /não encontrad/.test(r.error) ? 404 : 400) : 200, r)
+  if (req.method === 'GET') {
+    if (path === '/api/brain/tree') {
+      const tree = brain.tree()
+      const hubs = Object.fromEntries(tree.filter(n => n.kind === 'folder').map(n => [n.name, brain.repoHub(n.name)]).filter(([, hub]) => hub))
+      return json(res, 200, { tree, templates: brain.templates(), hubs, root: brain.BRAIN_DIR })
+    }
+    if (path === '/api/brain/note') return answer(brain.readNote(url.searchParams.get('path') ?? ''))
+    if (path === '/api/brain/search') return json(res, 200, { hits: brain.search(url.searchParams.get('q') ?? '', { scope: url.searchParams.get('scope') || 'all', limit: 30 }) })
+    if (path === '/api/brain/graph') return json(res, 200, brain.graph(url.searchParams.get('scope') || 'all'))
+    return json(res, 404, { error: 'não encontrado' })
+  }
+  if (req.method !== 'POST') return json(res, 405, { error: 'método não permitido' })
+  if (!isTrusted(req)) return json(res, 403, { error: 'origem não permitida' })
+  let input
+  try {
+    input = JSON.parse(await body(req, 1_100_000))
+  } catch {
+    return json(res, 400, { error: 'JSON inválido' })
+  }
+  if (!input || typeof input !== 'object') return json(res, 400, { error: 'JSON inválido' })
+  if (path === '/api/brain/note') return answer(brain.writeNote(input.path, input.text, input.mtime))
+  if (path === '/api/brain/create') return answer(input.kind === 'folder' ? brain.createFolder(input.path) : brain.createNote(input.path, input.template || null))
+  if (path === '/api/brain/rename') return answer(brain.renamePath(input.from, input.to))
+  if (path === '/api/brain/trash') return answer(brain.trashPath(input.path))
+  return json(res, 404, { error: 'não encontrado' })
+}
+
 const server = createServer(async (req, res) => {
   lastSeen = Date.now()
   const url = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`)
@@ -200,6 +234,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && path === '/api/runs') return json(res, 200, { runs: listRuns() })
     if (req.method === 'GET' && path === '/api/sessions') return json(res, 200, { sessions: currentSessions() })
     if (req.method === 'GET' && path === '/api/sessions/stream') return streamSessions(req, res)
+    if (path.startsWith('/api/brain/')) return brainApi(req, res, url, path)
     const ms = path.match(/^\/api\/sessions\/([^/]+)\/(task|open)$/)
     if (ms && req.method === 'POST') {
       const sid = decodeURIComponent(ms[1])

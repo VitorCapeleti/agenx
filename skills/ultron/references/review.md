@@ -43,7 +43,7 @@ Inclua no prompt: objetivo e critério de pronto da etapa; caminhos (worktree, a
 
 Faz:
 
-1. Contexto do repo, no arquivo apontado pelo bloco `<agente-do-repo>` do seu prompt (`AGENT_FILE`, `~/.claude/ultron/agents/<owner>__<repo>.md`). Releia o arquivo logo antes de editar: outras sessões do mesmo repo podem tê-lo mudado. Edite **só** a seção `## Contexto do repo` e o frontmatter; nunca o `## Papel`.
+1. Contexto do repo, no arquivo apontado pelo bloco `<agente-do-repo>` do seu prompt (`AGENT_FILE`, `~/.claude/ultron/cerebro/<repo>/Agente revisor.md`). Releia o arquivo logo antes de editar: outras sessões do mesmo repo podem tê-lo mudado. Edite **só** a seção `## Contexto do repo` e o frontmatter; nunca o `## Papel`.
    - Agente existente: veja `ultima_revisao` e atualize só o que mudou desde então (`git log --since`, mudanças em CI, CLAUDE.md, dependências).
    - Agente novo (arquivo só com o template): preencha o Contexto inteiro: mapeie o projeto (stack, estrutura, comandos de teste/typecheck/lint/build, CI em `.github/workflows`, CLAUDE.md/AGENTS.md/CONTEXT.md/ADRs, convenções, áreas sensíveis como auth, dados, pagamento) nas subseções que o template já traz.
 2. Leia a PR: `gh pr view <N> -R <repo>`, `gh pr diff <N> -R <repo>`, `gh pr checks <N> -R <repo>`; e a issue ligada (`Closes #N`) com critérios de aceite e definição de pronto.
@@ -80,11 +80,11 @@ Pronto quando o comentário foi publicado (ou o usuário decidiu não publicar),
 
 ## Agente do repo
 
-Arquivo: `~/.claude/ultron/agents/<owner>__<repo>.md`, criado por `<CLI> agent <owner/repo> --init` a partir de [agent-template.md](agent-template.md). Tem o frontmatter (`name`, `repo`, `criado`, `atualizado`, `ultima_revisao`, `prs_revisadas`), o `## Papel` (revisor QA sênior, regras, padrão de comentário; igual em todos os repos) e o `## Contexto do repo` (o que muda de repo para repo).
+Arquivo: `~/.claude/ultron/cerebro/<repo>/Agente revisor.md`, uma nota do cérebro (aparece na aba Cérebro do dashboard), criado por `<CLI> agent <owner/repo> --init` a partir de [agent-template.md](agent-template.md). Tem o frontmatter (`name`, `repo`, `criado`, `atualizado`, `ultima_revisao`, `prs_revisadas`), o `## Papel` (revisor QA sênior, regras, padrão de comentário; igual em todos os repos) e o `## Contexto do repo` (o que muda de repo para repo).
 
 Com `"agent": "<owner/repo>"` no plano, toda etapa `agent` da run começa pelo `AGENT_BLOCK`, o bloco `<agente-do-repo repo="..." arquivo="...">` que manda o subagente ler o arquivo. O texto do bloco é fixo por repo, e não muda quando o arquivo muda, então várias sessões do mesmo repo rodam em paralelo sem atrapalhar umas às outras. Escreva o bloco você mesmo, igual ao que a CLI imprime. Se ele faltar, o mod o acrescenta, mas no modo automático uma chamada alterada por hook é recusada e precisa ser reenviada.
 
-Quem edita: a onda 1 atualiza o Contexto e a onda 4 fecha o ciclo. Alvo: menos de 150 linhas com tudo preenchido. Histórico: 1 linha por PR. Reescreva a cada revisão; nunca grave segredos.
+Quem edita: a onda 1 atualiza o Contexto e a onda 4 fecha o ciclo. É a única nota do cérebro que um subagente escreve (a de contexto); o resto do cérebro segue as regras do SKILL.md. Os achados da revisão que valem além da PR (um bug real do repo, uma decisão, uma armadilha) vão para as notas do repositório no fechamento. Alvo: menos de 150 linhas com tudo preenchido. Histórico: 1 linha por PR. Reescreva a cada revisão; nunca grave segredos.
 
 ## Vários repositórios / sessão pai
 

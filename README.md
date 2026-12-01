@@ -21,6 +21,7 @@ O Ultron separa a tarefa em etapas e escolhe o par modelo/effort de cada uma. Na
 - **Dashboard de sessões**: todas as sessões abertas, agrupadas por repositório, com a branch e o ponto em que o fluxo está; as sessões encerradas em que o Ultron trabalhou; e uma coluna com os fluxos em andamento. Dá para iniciar uma tarefa numa sessão aberta ou reabrir uma encerrada com uma tarefa nova.
 - **Uma IA por repositório**: cada repositório git com sessão aberta ganha o nome e a cor de uma IA da Marvel (JARVIS, F.R.I.D.A.Y., Visão…). Sessões fora de um repositório git ficam no padrão, sem nome e com a cor neutra.
 - **Painel lateral** no terminal: o Ultron em pixel art, a IA do repositório, a trilha de ondas e a lista de etapas. Aparece em toda sessão interativa, com o Ultron esperando uma tarefa até haver um fluxo.
+- **Cérebro**: uma memória de longo prazo em notas markdown (compatível com o Obsidian), uma pasta por repositório. O Ultron consulta antes de planejar e grava o que aprendeu ao fechar o fluxo; você lê e edita pela aba Cérebro do dashboard, com busca, backlinks e grafo.
 - **Revisão de PR como QA sênior** (`/ultron revisar`): contexto, auditoria e testes em paralelo, depois validação adversarial dos achados e um comentário que só é publicado com o seu ok.
 - **Fluxo só quando você pede**: a skill só roda quando você digita `/ultron` ou inicia uma tarefa pelo dashboard (o modelo não a chama sozinho), e o plano sempre espera a sua aprovação. Nas outras sessões o mod só registra a presença e desenha o painel.
 
@@ -113,6 +114,17 @@ O mod registra toda sessão interativa do Claude Code (não as rodadas com `clau
 **O Ultron.** No painel do terminal (12×16, estilo chibi) e no dashboard (32×32) ele muda de pose conforme o fluxo. Anda entre as ondas, ergue a garra enquanto os subagentes trabalham e cruza os braços esperando aprovação. Avaria quando algo falha e, no fim da jornada, para de pernas abertas, com a garra erguida e os olhos em brasa. As falas sarcásticas sobre o processo ficam em `core/quotes.ts`, são as mesmas no painel e no dashboard e trocam a cada 8s ou quando o fluxo anda.
 
 ![Fim da jornada](docs/fim-da-jornada.png)
+
+## Cérebro
+
+A memória de longo prazo do Ultron: um cofre de notas markdown em `~/.claude/ultron/cerebro/`, compatível com o Obsidian (dá para abrir a pasta como cofre).
+
+- **Estrutura:** uma pasta por repositório (`<repo>/Projetos`, `Bug`, `Conceitos`, `Decisões`, o hub `<repo>.md` e o `Agente revisor.md`). Na raiz fica o que vale para todos: `Conceitos/`, `Insights/`, `Templates/`, `Regras do cérebro.md` e o índice `Cérebro.md`. Na primeira vez, o Ultron cria o cofre a partir de [`skills/ultron/references/cerebro/`](skills/ultron/references/cerebro/).
+- **Quem usa:** só o Ultron lê e escreve. Os subagentes recebem dele só os trechos que servem à etapa. A exceção é a etapa de contexto da revisão de PR, que atualiza o `Agente revisor.md`.
+- **Leitura pontual:** no Setup, o hub do repositório e uma busca (`brain search <termos>`), lendo só o que muda o plano, de preferência por seção (`brain read <nota> --section <seção>`). Ele nunca vaga pelo cofre.
+- **Escrita por gatilho:** bug investigado, decisão com alternativas, conceito, insight entre repositórios e algo não óbvio do ambiente viram nota quando o fato se confirma. No fechamento de todo fluxo há uma passada obrigatória: o que faltou, mais uma linha no Registro do hub. O relatório final lista as notas criadas ou atualizadas, e o diário de bordo do fluxo mostra as notas lidas e escritas.
+- **No dashboard:** a aba **Cérebro** tem a árvore de pastas, a nota renderizada e o botão Editar. Ao salvar, o dashboard avisa se a nota mudou desde que você a abriu, em vez de gravar por cima. Também tem busca, backlinks, links, tags e o grafo (`#/cerebro?grafo`). Dá para criar notas pelos templates, criar pastas, renomear (os `[[links]]` acompanham) e mandar para a lixeira do cofre (`.trash/`, sem apagar). Na tela de um fluxo, "Cérebro do repo" abre o hub do repositório.
+- **Já tem um cofre num repositório?** Mova-o para `cerebro/<repo>/` e, se quiser manter o caminho antigo, deixe no lugar um link simbólico (ou junction, no Windows) para a pasta nova.
 
 ## O fluxo
 
@@ -217,7 +229,7 @@ O fluxo de revisão usa o mesmo motor, com quatro ondas:
 3. **validações**: tenta derrubar cada achado e reproduzi-lo. Falsos positivos são descartados.
 4. **comentário** (o próprio Ultron): monta o texto, **mostra para você e só publica com o seu ok**, sempre como comentário. O agente nunca aprova nem mescla.
 
-**Agente do repositório**: na primeira revisão de um repo, o Ultron cria `~/.claude/ultron/agents/<owner>__<repo>.md`, com um papel fixo de QA sênior e o *contexto do repo* (stack, comandos, CI, convenções, áreas sensíveis, armadilhas). A cada revisão esse contexto é atualizado. Cada subagente da run começa com um bloco curto que manda ler esse arquivo. O texto do bloco é fixo por repositório, então várias sessões do mesmo repositório revisam em paralelo sem atrapalhar umas às outras, inclusive no modo automático do Claude Code, que recusa chamadas alteradas por hook.
+**Agente do repositório**: na primeira revisão de um repo, o Ultron cria `~/.claude/ultron/cerebro/<repo>/Agente revisor.md`, uma nota do cérebro, com um papel fixo de QA sênior e o *contexto do repo* (stack, comandos, CI, convenções, áreas sensíveis, armadilhas). A cada revisão esse contexto é atualizado. Cada subagente da run começa com um bloco curto que manda ler esse arquivo. O texto do bloco é fixo por repositório, então várias sessões do mesmo repositório revisam em paralelo sem atrapalhar umas às outras, inclusive no modo automático do Claude Code, que recusa chamadas alteradas por hook.
 
 **Código da PR não é confiável**: as etapas que executam código (install, testes, build) pedem o seu ok explícito quando a PR vem de um fork. Mesmo com ok, as dependências são instaladas sem scripts de ciclo de vida (`npm ci --ignore-scripts` ou equivalente) e os hooks do git ficam desligados no worktree.
 
@@ -229,7 +241,7 @@ O plugin é genérico. O que é da sua equipe fica na sua máquina, em `~/.claud
 |---|---|
 | `config.json` | `profile` (perfil padrão), `mode` (`auto`, ou um modo fixo: `rapido`, `padrao`, `pensativo`), `port` (porta do dashboard, padrão `4477`), `defaultOwner` (owner usado quando você diz só o nome do repo, ex.: `"acme"`), `reposDir` (pasta onde ficam seus clones, para a revisão reaproveitá-los) |
 | `review-comment.md` | o padrão de comentário de revisão da sua equipe (regras da organização, checks obrigatórios, tom, idioma). Quando existe, substitui o padrão genérico do plugin |
-| `agents/<owner>__<repo>.md` | o agente revisor de cada repositório, criado e atualizado pelas revisões; você pode editar o `## Contexto do repo` à mão |
+| `cerebro/` | o cérebro (ver [Cérebro](#cérebro)), com o agente revisor de cada repositório em `cerebro/<repo>/Agente revisor.md`. Você pode editar as notas à mão ou pela aba Cérebro. Agentes da versão anterior (`agents/<owner>__<repo>.md`) são movidos para lá sozinhos |
 
 Exemplo de `config.json`:
 
@@ -256,8 +268,9 @@ core/run-core.ts          as regras da run (plano, revisões, gate, comandos); c
 bin/ultron.mjs            a CLI que a skill chama (node bin/ultron.mjs help)
 bin/lib/sessions.mjs      a lista de sessões do dashboard, as tarefas enviadas a elas e a reabertura de uma encerrada
 bin/lib/names.mjs         a IA da Marvel de cada repositório com sessão aberta
+bin/lib/brain.mjs         o cérebro: caminhos seguros, busca, links, backlinks e grafo
 core/quotes.ts            as falas do Ultron, as mesmas no painel e no dashboard
-dashboard/                servidor local (server.mjs) e página (index.html, app.js, sprite.js, holo.js)
+dashboard/                servidor local (server.mjs) e página (index.html, app.js, sprite.js, holo.js, brain.js, markdown.js, brain-holo.js)
 ```
 
 - **Presença**: em toda sessão interativa o mod grava `~/.claude/ultron/sessions/<id>.json` (pasta, branch, repositório e um batimento a cada 3s; `endedAt` quando a sessão fecha), abre o painel e sobe o dashboard. Ele também segue a troca de sessão feita por `/resume` e `/clear` no mesmo processo. O servidor guarda as IAs atribuídas em `~/.claude/ultron/names.json`.
@@ -278,6 +291,7 @@ dashboard/                servidor local (server.mjs) e página (index.html, app
 - Para reabrir uma sessão encerrada, a pasta e o id chegam ao terminal pelo ambiente, nunca por uma linha de comando montada. Uma pasta com caracteres que o terminal interpretaria é recusada.
 - As edições de etapa vindas do dashboard só alteram os campos editáveis (título, papel, execução, tipo de agente, modelo, effort, onda e dependências), com tipos validados. O nome de um repositório é validado antes de virar caminho de arquivo.
 - **Atenção ao agente do repositório**: o `## Contexto do repo` é escrito por subagentes a partir do código e das PRs, e entra no prompt das próximas revisões. Os subagentes são instruídos a tratar o código da PR como dado e não como instrução, mas, como em qualquer agente que lê conteúdo de terceiros, vale abrir esse arquivo de vez em quando e conferir o que está lá.
+- A API do cérebro só lê e escreve arquivos `.md` dentro de `~/.claude/ultron/cerebro/`: caminhos com `..`, absolutos ou fora do cofre são recusados, e apagar manda para `.trash/`.
 - O servidor se desliga depois de 30 minutos sem uso, desde que não haja nenhuma sessão aberta.
 
 ## Desenvolvimento
@@ -296,7 +310,7 @@ Para isolar o estado durante os testes, use `ULTRON_HOME=<pasta>` (no lugar de `
 /plugin uninstall ultron
 ```
 
-Depois, se quiser, apague `~/.claude/ultron/` (configuração, agentes e histórico das runs).
+Depois, se quiser, apague `~/.claude/ultron/` (configuração, cérebro e histórico das runs).
 
 ## Licença
 

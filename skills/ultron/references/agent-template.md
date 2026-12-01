@@ -1,4 +1,5 @@
 ---
+tipo: agente
 name: {{name}}
 repo: {{repo}}
 criado: {{date}}

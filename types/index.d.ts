@@ -116,6 +116,8 @@ export type Command = { id?: string; at?: number; by?: string } & (
   | { type: 'step'; stepId: string; status: StepStatus; note?: string }
   | { type: 'agent-start'; stepId: string; toolUseId: string }
   | { type: 'repo-agent'; stepId: string; repo: string; isNew: boolean }
+  /** The Ultron used its brain: a line in the journey's log, with the note. */
+  | { type: 'brain'; action: 'buscou' | 'leu' | 'escreveu'; note: string }
   | { type: 'agent-bind'; toolUseId: string; agentId: string }
   | { type: 'agent-end'; agentId: string; isOk: boolean; usage?: Usage }
   | { type: 'finish'; status?: 'done' | 'failed'; summary?: string }

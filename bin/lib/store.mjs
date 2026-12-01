@@ -4,10 +4,10 @@
 // has gone quiet (session closed), the command is applied here instead.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
-import { agentName, agentSlug, applyInbox, inboxLines, newRun } from '../../core/run-core.ts'
+import { AGENT_NOTE, agentName, applyInbox, brainFolder, inboxLines, newRun } from '../../core/run-core.ts'
 
 export const HOME = process.env.ULTRON_HOME || join(homedir(), '.claude', 'ultron')
 export const ALIVE_MS = 6000
@@ -73,6 +73,20 @@ export function applyHere(sessionId) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
+/**
+ * Leaves a command without waiting for its answer: in the inbox while the mod runs (it applies it on
+ * its next pass), applied here otherwise. For notes that cost nothing if lost, like the brain's log.
+ */
+export function enqueue(sessionId, command, by = 'ultron') {
+  const p = paths(sessionId)
+  if (!existsSync(p.run)) return
+  if (modAlive(sessionId)) appendFileSync(p.inbox, `${JSON.stringify({ ...command, id: randomUUID(), by, at: Date.now() })}\n`)
+  else {
+    appendFileSync(p.inbox, `${JSON.stringify({ ...command, id: randomUUID(), by, at: Date.now() })}\n`)
+    applyHere(sessionId)
+  }
+}
+
 /** Sends a command and resolves its ack, `{ ok, error? }`, with the run as it then stands. */
 export async function submit(sessionId, command, { by = 'cli', waitMs = 8000 } = {}) {
   const p = paths(sessionId)
@@ -92,8 +106,35 @@ export async function submit(sessionId, command, { by = 'cli', waitMs = 8000 } =
 
 // ---------------------------------------------------------------- repo agents
 
+/** Where the agents lived before the brain; `migrateAgents` moves them out. */
 export const AGENTS_DIR = join(HOME, 'agents')
-export const agentFile = repo => join(AGENTS_DIR, `${agentSlug(repo)}.md`)
+/** The brain's folder (see brain.mjs; computed here too, so the two modules do not import each other). */
+const BRAIN = join(HOME, 'cerebro')
+/** A repo's reviewer agent: a note in the repo's brain folder. */
+export const agentFile = repo => join(BRAIN, brainFolder(repo), AGENT_NOTE)
+
+/**
+ * Moves the agents from ~/.claude/ultron/agents/ into the brain, once: `owner__repo.md` →
+ * `cerebro/<repo>/Agente revisor.md`, with `tipo: agente` in the frontmatter. A note already there wins.
+ */
+export function migrateAgents() {
+  if (!existsSync(AGENTS_DIR)) return []
+  const moved = []
+  for (const f of readdirSync(AGENTS_DIR)) {
+    const m = /^([A-Za-z0-9_.-]+)__([A-Za-z0-9_.-]+)\.md$/.exec(f)
+    if (!m) continue
+    const repo = `${m[1]}/${m[2]}`
+    const to = agentFile(repo)
+    if (existsSync(to)) continue
+    mkdirSync(dirname(to), { recursive: true })
+    let text = readFileSync(join(AGENTS_DIR, f), 'utf8')
+    if (!frontmatter(text).tipo) text = text.replace(/^---\r?\n/, '---\ntipo: agente\n')
+    writeFileSync(to, text, { flag: 'wx' })
+    renameSync(join(AGENTS_DIR, f), join(AGENTS_DIR, `${f}.migrado`))
+    moved.push({ repo, to })
+  }
+  return moved
+}
 
 /** The YAML frontmatter's flat keys; a list (`[a, b]` or `- a` lines) becomes an array. */
 export function frontmatter(text) {
@@ -143,13 +184,12 @@ export function readAgent(repo) {
 }
 
 export function listAgents() {
-  if (!existsSync(AGENTS_DIR)) return []
-  return readdirSync(AGENTS_DIR)
-    .filter(f => /^[A-Za-z0-9_.-]+__[A-Za-z0-9_.-]+\.md$/.test(f))
+  if (!existsSync(BRAIN)) return []
+  return readdirSync(BRAIN)
+    .filter(f => !f.startsWith('.') && existsSync(join(BRAIN, f, AGENT_NOTE)))
     .map(f => {
-      const slug = f.slice(0, -3)
-      const i = slug.indexOf('__')
-      return readAgent(`${slug.slice(0, i)}/${slug.slice(i + 2)}`)
+      const fm = frontmatter(readFileSync(join(BRAIN, f, AGENT_NOTE), 'utf8'))
+      return readAgent(typeof fm.repo === 'string' && fm.repo.includes('/') ? fm.repo : f)
     })
     .filter(Boolean)
     .sort((a, b) => a.repo.localeCompare(b.repo))

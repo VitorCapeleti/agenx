@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { AGENT_REPO, FLOW_MODE_PT, TAG, agentBlock, agentSlug, flowModeOf, withAgentBlock, applyInbox, apply, currentIndex, gate, inboxLines, isApproved, isTerminal, newRun, progress, statusText } from '../core/run-core'
+import { AGENT_NOTE, AGENT_REPO, FLOW_MODE_PT, TAG, agentBlock, brainFolder, flowModeOf, withAgentBlock, applyInbox, apply, currentIndex, gate, inboxLines, isApproved, isTerminal, newRun, progress, statusText } from '../core/run-core'
 import type { Command, Identity, Model, Run, Step } from '../types'
 import { lineFor, momentOf } from '../core/quotes'
 import { cells, spark } from './sprite'
@@ -39,6 +39,14 @@ let queue: Promise<unknown> = Promise.resolve()
 let inboxStamp = ''
 
 const slash = (p: string) => p.replace(/\\/g, '/')
+
+/** A path inside the brain (~/.claude/ultron/cerebro/), relative to it; null elsewhere. */
+function brainNote(home: string, file: unknown): string | null {
+  if (typeof file !== 'string') return null
+  const root = `${home}/cerebro/`.toLowerCase()
+  const path = slash(file)
+  return path.toLowerCase().startsWith(root) && /\.md$/i.test(path) ? path.slice(root.length) : null
+}
 
 async function pathsFor($: EngineInterface, sessionId: string): Promise<Paths> {
   const home = slash((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '.')
@@ -87,10 +95,17 @@ const raise = ($: EngineInterface, cmd: Command) =>
 async function withRepoAgent($: EngineInterface, repo: string, stepId: string, prompt: string): Promise<string> {
   // run.json is only trusted so far: the repo becomes a file name, so it is checked here too.
   if (!paths || !AGENT_REPO.test(repo)) return prompt
-  const file = `${paths.home}/agents/${agentSlug(repo)}.md`
+  const file = `${paths.home}/cerebro/${brainFolder(repo)}/${AGENT_NOTE}`
   const isNew = !(await $.fs.exists(file).catch(() => true))
   await raise($, { type: 'repo-agent', stepId, repo, isNew }).catch(() => null)
   return withAgentBlock(prompt, agentBlock(repo, file))
+}
+
+/** A write into the brain, during a flow, becomes a line in the journey's log. */
+async function logBrainWrite($: EngineInterface, file: unknown) {
+  const note = paths ? brainNote(paths.home, file) : null
+  if (!note || !(await isActive($)) || ((await read($, runAtom))?.revision ?? 0) === 0) return
+  await raise($, { type: 'brain', action: 'escreveu', note }).catch(() => null)
 }
 
 /** Applies what the CLI or the dashboard left in the inbox. */
@@ -428,6 +443,18 @@ export const register: Register = on => {
   })
 
   // ------------------------------------------------------------ the flow's agents
+
+  // The notes the Ultron writes in its brain go into the journey's log, for the dashboard.
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const r = await next(e)
+    if (r.isError !== true && r.deny === undefined) await logBrainWrite($, e.file_path)
+    return r
+  }).catch(($, e, next) => next(e))
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const r = await next(e)
+    if (r.isError !== true && r.deny === undefined) await logBrainWrite($, e.file_path)
+    return r
+  }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'Agent' }, async ($, e, next) => {
     const tag = TAG.exec(e.description ?? '')

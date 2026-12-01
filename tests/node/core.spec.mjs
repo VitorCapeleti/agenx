@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { agentBlock, agentSlug, withAgentBlock, apply, applyInbox, defaultsFor, escalate, flowModeOf, gate, newRun, parseFlowMode, summarize, validatePlan } from '../../core/run-core.ts'
+import { agentBlock, agentSlug, brainFolder, withAgentBlock, apply, applyInbox, defaultsFor, escalate, flowModeOf, gate, newRun, parseFlowMode, summarize, validatePlan } from '../../core/run-core.ts'
 
 const PLAN = {
   goal: 'Adicionar /health',
@@ -298,4 +298,18 @@ test('a chat approval counts only after the person wrote, once the revision was 
   assert.equal(apply(run, { type: 'approve', by: 'chat' }, 8, { heardAt: 7 }).ok, true)
   const plain = planned()
   assert.equal(apply(plain, { type: 'approve', by: 'chat' }, 3).ok, true, 'the CLI without the mod cannot tell, and lets it through')
+})
+
+test('the brain log: a line per note read or written, and nothing before there is a plan', () => {
+  const empty = newRun('s', 1)
+  assert.equal(apply(empty, { type: 'brain', action: 'leu', note: 'a/b.md' }, 2).ok, true)
+  assert.equal(empty.events.length, 0)
+  const run = planned()
+  assert.equal(apply(run, { type: 'brain', action: 'leu', note: 'app/Bug/x.md' }, 3).ok, true)
+  assert.equal(run.events.at(-1).text, 'cérebro: leu app/Bug/x.md')
+  assert.equal(apply(run, { type: 'brain', action: 'apagou', note: 'x' }, 4).ok, false)
+  assert.equal(apply(run, { type: 'brain', action: 'leu', note: '' }, 5).ok, false)
+  assert.equal(brainFolder('acme/meu-app'), 'meu-app')
+  assert.equal(brainFolder('acme/.github'), 'github')
+  assert.equal(brainFolder('meu-app'), 'meu-app')
 })

@@ -1,3 +1,4 @@
+import { hideBrain, hrefFor as brainHref, mountBrain, showBrain } from './brain.js'
 import { drawAllHolos } from './holo.js'
 import { lineFor, momentOf } from './quotes.js'
 import { draw, drawHead } from './sprite.js'
@@ -113,7 +114,13 @@ function connect() {
   source.addEventListener('run', e => apply(JSON.parse(e.data)))
 }
 
-// ------------------------------------------------------------ routing: #/sessoes, #/finalizadas, #/sessao/<id>
+/** A repo's folder in the brain (the same rule as brainFolder in core/run-core.ts). */
+const brainFolder = repo => {
+  const name = repo.includes('/') ? repo.slice(repo.indexOf('/') + 1) : repo
+  return name.replace(/^\.+/, '').replace(/[\\/:*?"<>|#^[\]]/g, '-').trim() || 'repo'
+}
+
+// ------------------------------------------------------------ routing: #/sessoes, #/finalizadas, #/sessao/<id>, #/cerebro/<caminho>
 
 function route() {
   const legacy = new URLSearchParams(location.search).get('session')
@@ -121,7 +128,8 @@ function route() {
     history.replaceState(null, '', `${location.pathname}#/sessao/${encodeURIComponent(legacy)}`)
   }
   const m = /^#\/sessao\/([\w-]{1,80})$/.exec(location.hash)
-  const view = m ? 'flow' : location.hash === '#/finalizadas' ? 'finished' : 'sessions'
+  const mb = /^#\/cerebro(\?grafo)?(?:\/(.*))?$/.exec(location.hash)
+  const view = m ? 'flow' : mb ? 'brain' : location.hash === '#/finalizadas' ? 'finished' : 'sessions'
   const sid = m ? m[1] : ''
   if (sid !== S.sid) {
     S.run = null
@@ -134,6 +142,17 @@ function route() {
   $('view-sessions').hidden = view !== 'sessions'
   $('view-finished').hidden = view !== 'finished'
   $('view-flow').hidden = view !== 'flow'
+  $('view-brain').hidden = view !== 'brain'
+  $('tab-brain').classList.toggle('on', view === 'brain')
+  $('tab-brain').setAttribute('aria-current', view === 'brain' ? 'page' : 'false')
+  document.querySelector('.layout').classList.toggle('is-brain', view === 'brain')
+  if (view === 'brain') {
+    let target = ''
+    try {
+      target = mb[2] ? mb[2].split('/').map(decodeURIComponent).join('/') : ''
+    } catch {}
+    showBrain(target, Boolean(mb[1]))
+  } else hideBrain()
   $('tab-sessions').classList.toggle('on', view === 'sessions')
   $('tab-finished').classList.toggle('on', view === 'finished')
   $('tab-sessions').setAttribute('aria-current', view === 'sessions' ? 'page' : 'false')
@@ -340,6 +359,7 @@ function renderSessionHead() {
   $('session-title').textContent = title
   const meta = []
   if (s?.repo) meta.push(el('span', { class: 'chip mono' }, s.repo.name))
+  if (s?.repo?.key) meta.push(el('a', { class: 'chip brain-chip', href: brainHref(brainFolder(s.repo.key)), title: 'O que o Ultron sabe deste repositório' }, '◎ Cérebro do repo'))
   if (s?.branch) meta.push(el('span', { class: 'chip branch' }, '⎇ ', s.branch))
   if (s?.cwd) meta.push(el('span', { class: 'mono muted small', title: s.cwd }, shortPath(s.cwd)))
   meta.push(
@@ -725,12 +745,19 @@ function renderMix(run) {
   $('tokens').textContent = `Peso relativo por tier (haiku 1 · sonnet 3 · opus 5), não preço.${inline ? ` ${inline} etapa(s) inline no modelo da sessão.` : ''}${used ? ` Tokens dos subagentes até agora: ${Math.round(used / 1000)}k.` : ''}`
 }
 
+/** A log line; the brain's lines link to the note the Ultron read or wrote. */
+function logText(text) {
+  const m = /^cérebro: (leu|escreveu) (.+?\.md)(#.*)?$/.exec(text)
+  if (!m) return text
+  return el('span', { class: 'log-brain' }, `◎ ${m[1]} `, el('a', { href: brainHref(m[2]) }, m[2].replace(/\.md$/, '')), m[3] ?? '')
+}
+
 function renderLog(run) {
   $('log').replaceChildren(
     ...[...run.events]
       .reverse()
       .slice(0, 80)
-      .map(e => el('li', {}, el('time', {}, time(e.at)), el('span', {}, el('span', { class: `by by-${e.by}` }, e.by), ' ', e.text))),
+      .map(e => el('li', {}, el('time', {}, time(e.at)), el('span', {}, el('span', { class: `by by-${e.by}` }, e.by), ' ', logText(e.text)))),
   )
 }
 
@@ -835,6 +862,7 @@ async function start() {
   S.meta = await (await fetch('/api/meta')).json()
   $('add-role').replaceChildren(...Object.entries(S.meta.roles).map(([k, r]) => opt(k, r.label, 'builder')))
   connectSessions()
+  mountBrain({ toast })
   route()
   // Relative times ("há 5 min") age even when nothing changes.
   setInterval(() => {

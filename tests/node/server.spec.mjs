@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { request } from 'node:http'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -118,11 +118,11 @@ test('a plan over the finished run starts with every step pending', () => {
   assert.deepEqual(run.steps.map(s => [s.id, s.status, s.note]), [['map', 'pending', undefined], ['build', 'pending', undefined]])
 })
 
-test('agent and agents: path, state, --init from the template, never over a file', () => {
+test('agent and agents: path in the brain, state, --init from the template, never over a file', () => {
   const agents = join(HOME, 'agents')
   assert.match(cli('agents'), /nenhum agente/)
   assert.throws(() => cli('agent', 'sem-barra'), /agent <owner\/repo>/)
-  const file = join(agents, 'acme__meu-app.md')
+  const file = join(HOME, 'cerebro', 'meu-app', 'Agente revisor.md')
   const look = cli('agent', 'acme/meu-app')
   assert.match(look, new RegExp(`AGENT_FILE: ${file.replace(/[\\.]/g, '\\$&')}`))
   assert.match(look, /AGENT_STATE: novo/)
@@ -135,7 +135,10 @@ test('agent and agents: path, state, --init from the template, never over a file
   writeFileSync(file, '---\nname: revisor-ma\nrepo: acme/meu-app\ncriado: 2026-10-01\natualizado: 2026-10-20\nultima_revisao: 2026-10-20\nprs_revisadas:\n  - 101\n  - 102\n---\n\nnotas\n')
   assert.match(cli('agent', 'acme/meu-app', '--init'), /AGENT_STATE: existente/)
   assert.match(readFileSync(file, 'utf8'), /notas/, 'an existing file is left alone')
-  writeFileSync(join(agents, 'acme__api.md'), '---\nname: revisor-api\nrepo: acme/api\nultima_revisao:\nprs_revisadas: [7]\n---\n')
+  assert.match(text, /^---\ntipo: agente\n/)
+  // An agent from before the brain is moved in when the agents are listed.
+  mkdirSync(agents, { recursive: true })
+  writeFileSync(join(agents, 'acme__api.md'),'---\nname: revisor-api\nrepo: acme/api\nultima_revisao:\nprs_revisadas: [7]\n---\n')
   const list = cli('agents')
   assert.match(list, /revisor-api · acme\/api · última revisão — · 1 PR/)
   assert.match(list, /revisor-ma · acme\/meu-app · última revisão 2026-10-20 · 2 PR/)
@@ -155,5 +158,5 @@ test('status and the dashboard name the run’s repo agent', async () => {
 })
 
 test('the page and its files are served', async () => {
-  for (const path of ['/', '/app.js', '/styles.css', '/sprite.js', '/holo.js', '/quotes.js']) assert.equal((await fetch(`${BASE}${path}`)).status, 200, path)
+  for (const path of ['/', '/app.js', '/styles.css', '/sprite.js', '/holo.js', '/quotes.js', '/brain.js', '/markdown.js', '/brain-holo.js']) assert.equal((await fetch(`${BASE}${path}`)).status, 200, path)
 })

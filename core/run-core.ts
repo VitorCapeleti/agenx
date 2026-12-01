@@ -45,8 +45,17 @@ export const TAG = /^ultron:([a-z0-9][a-z0-9-]{0,31})(?=\s|$)/
 /** A plan's `agent`: the repo whose reviewer agent the steps carry. Owner as GitHub allows it (no `_`, so `owner__repo` splits one way only); the repo is never `.` or `..`. */
 export const AGENT_REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9_.-]+$/
 
-/** `owner/repo` → `owner__repo`, the agent file's name under ~/.claude/ultron/agents/. */
+/** `owner/repo` → `owner__repo`, the agent file's old name under ~/.claude/ultron/agents/ (before the brain). */
 export const agentSlug = (repo: string) => repo.replace('/', '__')
+
+/** A repo's folder in the brain: its name (`owner/repo` → `repo`), safe as a folder name. */
+export function brainFolder(repo: string): string {
+  const name = repo.includes('/') ? repo.slice(repo.indexOf('/') + 1) : repo
+  return name.replace(/^\.+/, '').replace(/[\\/:*?"<>|#^[\]]/g, '-').trim() || 'repo'
+}
+
+/** The reviewer agent's note inside the repo's brain folder. */
+export const AGENT_NOTE = 'Agente revisor.md'
 
 /** The name a repo's agent gets until its file says otherwise. */
 export const agentName = (repo: string) => `revisor-${repo.split('/')[1] ?? repo}`
@@ -483,6 +492,13 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       const step = run.steps.find(s => s.id === cmd.stepId)
       if (!step) return fail(`etapa "${cmd.stepId}" não existe`)
       log(run, by, `${step.id} → agente do repo ${cmd.repo}${cmd.isNew ? ' (ainda sem arquivo)' : ''}`)
+      return { ok: true }
+    }
+    case 'brain': {
+      if (!['buscou', 'leu', 'escreveu'].includes(cmd.action)) return fail(`ação inválida: ${String(cmd.action)}`)
+      const note = String(cmd.note ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 200)
+      if (!note) return fail('falta a nota')
+      if (run.revision > 0) log(run, by, `cérebro: ${cmd.action} ${note}`)
       return { ok: true }
     }
     case 'agent-bind': {
