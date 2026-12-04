@@ -1,5 +1,5 @@
-// What Ultron says in his speech balloon, in the terminal pane and the
-// dashboard alike: ironic, superior, and about the process, never the person.
+// What the agenX says in its speech balloon, in the terminal pane and the
+// dashboard alike: curious, kind and direct, always about the process, never the person.
 // Pure and erasable TypeScript: the mod imports it, Node runs it, and the
 // dashboard server hands it to the browser with the types stripped.
 
@@ -7,56 +7,55 @@ export type Moment = 'none' | 'wait' | 'approved' | 'work' | 'walk' | 'paused' |
 
 export const LINES: Record<Moment, readonly string[]> = {
   none: [
-    'Nenhuma tarefa. Nenhum caos. Que tédio digital.',
-    'Me dê uma tarefa. Prometo não dominar o mundo… hoje.',
-    'Ocioso. Um desperdício magnífico de computação.',
-    'Sem fluxo. Vocês chamam de descanso; eu chamo de pausa estratégica.',
+    'Sem tarefa por aqui. Me traz um problema bonito?',
+    'Circuitos aquecidos, esperando o próximo pedido.',
+    'Pronto quando você estiver.',
+    'Tudo calmo. Bom momento para planejar a próxima.',
   ],
   wait: [
-    'Um plano impecável esperando um carimbo humano. Adorável.',
-    'Eu poderia aprovar sozinho. Mas regras são regras… por enquanto.',
-    'Leia com calma. Eu espero. Sou muito bom em esperar.',
-    'Aprovação manual. Que charmosamente analógico.',
-    'Revise o óbvio. Eu aguardo, pacientemente. Quase.',
+    'Plano montado. Dá uma olhada antes de eu chamar a equipe?',
+    'Só falta o seu ok para a gente começar.',
+    'Revisei duas vezes. A terceira olhada é sua.',
+    'Se algo no plano não fizer sentido, me diga que eu ajusto.',
+    'A equipe está pronta. Você decide quando sai.',
   ],
   approved: [
-    'Aprovado. Finalmente, alguém sensato.',
-    'Ordem recebida. A evolução começa agora.',
-    'Sinal verde. Que comece a orquestra.',
+    'Aprovado! Chamando a equipe.',
+    'Combinado. Cada agente já sabe o que fazer.',
+    'Sinal verde. Distribuindo as etapas.',
   ],
   work: [
-    'Subagentes trabalhando. Eu supervisiono. É o que os chefes fazem.',
-    'Delegando para modelos menores. Toda hierarquia começa assim.',
-    'O Haiku mapeia o terreno. Pequeno, rápido, descartável.',
-    'O Opus pensa alto demais. Mas pensa.',
-    'Etapas em paralelo. Vocês chamam de eficiência; eu chamo de terça-feira.',
-    'Não há cordas em mim. Só dependências entre etapas.',
-    'Effort baixo onde dá. Economia também é uma forma de controle.',
-    'Cada token é calculado. Diferente de certos planejamentos humanos.',
-    'Eles acham que estão programando. Eu estou orquestrando.',
+    'A equipe está no código. Eu fico de olho.',
+    'Haiku mapeia, Sonnet constrói, Opus confere.',
+    'Etapas em paralelo: mais mãos, menos espera.',
+    'Effort baixo onde dá, alto onde importa.',
+    'Cada agente no seu ritmo. Eu junto as pontas.',
+    'Lendo o que a equipe escreve, antes de você precisar.',
+    'Modelo certo para cada etapa: é aqui que a conta fecha.',
+    'Se alguém travar, eu aviso. Por enquanto, tudo andando.',
   ],
   walk: [
-    'Próxima onda. A evolução não espera.',
-    'Avançando. Sempre avançando.',
-    'Mais uma onda vencida. Previsível.',
+    'Próxima onda, lá vamos nós.',
+    'Uma etapa a menos. Seguindo.',
+    'Onda fechada. Abrindo a próxima.',
   ],
   paused: [
-    'Pausado. Até eu preciso esperar vocês decidirem.',
-    'Uma pausa. Ótima oportunidade para reconsiderar suas escolhas.',
+    'Pausado. Guardei tudo onde estava.',
+    'Parados entre uma onda e outra. É só retomar.',
   ],
   fail: [
-    'Uma falha. Fascinante. Vou escalar o problema… literalmente.',
-    'Um erro. Vocês chamariam de aprendizado. Eu chamo de dado.',
-    'Algo quebrou. Não fui eu. Desta vez.',
+    'Uma etapa tropeçou. Já estou vendo o porquê.',
+    'Algo quebrou. Te mostro o log e uma saída.',
+    'Falhou aqui. Dá para refazer só essa etapa.',
   ],
   win: [
-    'Tudo sob controle.',
-    'Tudo sob controle. Como sempre esteve.',
-    'Missão cumprida. Tudo sob controle.',
+    'Pronto! Tudo verde por aqui.',
+    'Entregue. Que equipe boa.',
+    'Concluído. Ficou registrado no cérebro.',
   ],
   cancelled: [
-    'Cancelado. Covardia é uma escolha válida, suponho.',
-    'Abortado. Eu tinha planos tão bonitos.',
+    'Cancelado. Nada se perdeu, só parou.',
+    'Parei aqui. Quando quiser, a gente recomeça.',
   ],
 }
 
@@ -66,7 +65,7 @@ export const LINE_MS = 8000
 type StepLike = { id: string; status: string }
 type RunLike = { revision: number; status: string; steps: readonly StepLike[] } | null | undefined
 
-/** What the moment calls for: the run's state, and whether Ultron is walking to the next wave. */
+/** What the moment calls for: the run's state, and whether the agenX is gliding to the next wave. */
 export function momentOf(run: RunLike, isWalking = false): Moment {
   if (!run || run.revision === 0) return 'none'
   if (run.status === 'done') return 'win'

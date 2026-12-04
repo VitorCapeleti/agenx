@@ -1,13 +1,13 @@
-// node --test tests/node — Marvel AI names per repository, and Ultron's lines.
+// node --test tests/node — gem names per repository, and the agenX's lines.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
-const HOME = mkdtempSync(join(tmpdir(), 'ultron-names-'))
-process.env.ULTRON_HOME = HOME
-const { AIS, NO_REPO_COLOR, assign, nameSessions } = await import('../../bin/lib/names.mjs')
+const HOME = mkdtempSync(join(tmpdir(), 'agenx-names-'))
+process.env.AGENX_HOME = HOME
+const { GEMS: AIS, NO_REPO_COLOR, assign, nameSessions } = await import('../../bin/lib/names.mjs')
 const { LINES, lineFor, momentOf } = await import('../../core/quotes.ts')
 
 after(() => rmSync(HOME, { recursive: true, force: true }))
@@ -67,7 +67,7 @@ test('sessions carry their repo AI, numbered when the repo has several; closed a
   assert.equal(named.s4.repo.name, 'acme/web')
 })
 
-test('Ultron says something for every moment, and "tudo sob controle" at the end', () => {
+test('agenX says something for every moment, and a win line at the end', () => {
   const run = (status, steps = []) => ({ revision: 1, status, steps })
   assert.equal(momentOf(null), 'none')
   assert.equal(momentOf(run('awaiting_approval')), 'wait')
@@ -76,7 +76,7 @@ test('Ultron says something for every moment, and "tudo sob controle" at the end
   assert.equal(momentOf(run('running', [{ id: 'a', status: 'failed' }])), 'fail')
   assert.equal(momentOf(run('done')), 'win')
   for (const lines of Object.values(LINES)) assert.ok(lines.length > 0)
-  for (const t of [0, 8000, 16000, 24000]) assert.match(lineFor(run('done'), 'win', t), /[Tt]udo sob controle/)
+  for (const t of [0, 8000, 16000, 24000]) assert.ok(LINES.win.includes(lineFor(run('done'), 'win', t)))
   const r = run('running', [{ id: 'a', status: 'running' }])
   assert.equal(lineFor(r, 'work', 1000), lineFor(r, 'work', 7000), 'the line holds within its slot')
   assert.ok(LINES.work.includes(lineFor(r, 'work', 1000)))

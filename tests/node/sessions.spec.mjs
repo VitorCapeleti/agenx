@@ -8,13 +8,13 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const HOME = mkdtempSync(join(tmpdir(), 'ultron-sessions-'))
-const CONFIG = mkdtempSync(join(tmpdir(), 'ultron-claude-'))
+const HOME = mkdtempSync(join(tmpdir(), 'agenx-sessions-'))
+const CONFIG = mkdtempSync(join(tmpdir(), 'agenx-claude-'))
 const PORT = 46000 + Math.floor(Math.random() * 1000)
 const BASE = `http://127.0.0.1:${PORT}`
-const env = { ...process.env, ULTRON_HOME: HOME, ULTRON_PORT: String(PORT), CLAUDE_CONFIG_DIR: CONFIG }
+const env = { ...process.env, AGENX_HOME: HOME, AGENX_PORT: String(PORT), CLAUDE_CONFIG_DIR: CONFIG }
 
-process.env.ULTRON_HOME = HOME
+process.env.AGENX_HOME = HOME
 process.env.CLAUDE_CONFIG_DIR = CONFIG
 const { cleanTask, listSessions, openInTerminal } = await import('../../bin/lib/sessions.mjs')
 
@@ -126,7 +126,7 @@ test('a queued task can be taken back', async () => {
   assert.ok(task.takenAt)
 })
 
-test('a task picks its mode and profile as the first words of /ultron; auto leaves them to the Ultron', async () => {
+test('a task picks its mode and profile as the first words of /agenx; auto leaves them to the agenX', async () => {
   const read = () => JSON.parse(readFileSync(join(HOME, 'sessions', `${IDLE}.task.json`), 'utf8')).prompt
   assert.equal((await (await post(IDLE, 'task', { prompt: 'revisar 42', flowMode: 'rapido', profile: 'qualidade' })).json()).ok, true)
   assert.equal(read(), 'rápido qualidade revisar 42')

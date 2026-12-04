@@ -32,6 +32,8 @@ Depois, olhe o tamanho e as áreas da PR e ajuste; diga o ajuste no `rationale`:
 
 Inclua no prompt: objetivo e critério de pronto da etapa; caminhos (worktree, arquivo do agente); o briefing das ondas anteriores; e as regras. Comece o prompt com o `AGENT_BLOCK` (de `<CLI> agent` ou `<CLI> status`), copiado igual, e uma linha em branco: ele manda o subagente ler o arquivo do agente, que traz o papel e o contexto do repo. Não cole o conteúdo do arquivo.
 
+As etapas de subagente rodam como o Revisor QA do repo (`"agentName": "Revisor QA"` no template), então depois do `AGENT_BLOCK` vem o `TEAM_BLOCK` dele (também do `status`): é com ele que o revisor fala no canal e na DM. O papel de cada etapa continua o do template; o modelo e o effort saem da faixa do Revisor QA, e o usuário pode baixá-los por etapa na aba Fluxo.
+
 - não fazer commit, push nem abrir PR;
 - não comentar, aprovar nem alterar nada na PR/GitHub (só leitura via `gh`);
 - não lançar subagentes;
@@ -43,13 +45,13 @@ Inclua no prompt: objetivo e critério de pronto da etapa; caminhos (worktree, a
 
 Faz:
 
-1. Contexto do repo, no arquivo apontado pelo bloco `<agente-do-repo>` do seu prompt (`AGENT_FILE`, `~/.claude/ultron/cerebro/<repo>/Agente revisor.md`). Releia o arquivo logo antes de editar: outras sessões do mesmo repo podem tê-lo mudado. Edite **só** a seção `## Contexto do repo` e o frontmatter; nunca o `## Papel`.
+1. Contexto do repo, no arquivo apontado pelo bloco `<agente-do-repo>` do seu prompt (`AGENT_FILE`, `~/.claude/agenx/cerebro/<repo>/Agentes/Revisor QA.md`). Releia o arquivo logo antes de editar: outras sessões do mesmo repo podem tê-lo mudado. Edite **só** a seção `## Contexto do repo` e o frontmatter; nunca o `## Papel`.
    - Agente existente: veja `ultima_revisao` e atualize só o que mudou desde então (`git log --since`, mudanças em CI, CLAUDE.md, dependências).
    - Agente novo (arquivo só com o template): preencha o Contexto inteiro: mapeie o projeto (stack, estrutura, comandos de teste/typecheck/lint/build, CI em `.github/workflows`, CLAUDE.md/AGENTS.md/CONTEXT.md/ADRs, convenções, áreas sensíveis como auth, dados, pagamento) nas subseções que o template já traz.
 2. Leia a PR: `gh pr view <N> -R <repo>`, `gh pr diff <N> -R <repo>`, `gh pr checks <N> -R <repo>`; e a issue ligada (`Closes #N`) com critérios de aceite e definição de pronto.
-3. Worktree limpo da PR fora do repo do usuário. Clone base: o clone local `<REPOS_DIR>/<nome-do-repo>` (de `<CLI> session`; ignore se `none`) se existir e o `origin` dele for `<owner>/<repo>`; senão `~/.claude/ultron/clones/<owner>__<repo>` (`gh repo clone` se faltar). No clone base, sem checkout nem troca de branch:
+3. Worktree limpo da PR fora do repo do usuário. Clone base: o clone local `<REPOS_DIR>/<nome-do-repo>` (de `<CLI> session`; ignore se `none`) se existir e o `origin` dele for `<owner>/<repo>`; senão `~/.claude/agenx/clones/<owner>__<repo>` (`gh repo clone` se faltar). No clone base, sem checkout nem troca de branch:
    - `git fetch origin pull/<N>/head` e confira que `git rev-parse FETCH_HEAD` é o `headRefOid` da PR;
-   - `git -c core.hooksPath=/dev/null worktree add --detach ~/.claude/ultron/worktrees/<owner>__<repo>-pr<N> <sha>` (hooks desligados: o `.husky` da PR não roda no checkout).
+   - `git -c core.hooksPath=/dev/null worktree add --detach ~/.claude/agenx/worktrees/<owner>__<repo>-pr<N> <sha>` (hooks desligados: o `.husky` da PR não roda no checkout).
 
 Pronto quando: o Contexto do agente está atualizado e entrega um **briefing** com resumo da PR, issue e critérios de aceite, stack e comandos, convenções, áreas sensíveis, estado dos checks, caminho do clone base, caminho do worktree e sha7.
 
@@ -63,7 +65,7 @@ Pronto quando: o Contexto do agente está atualizado e entrega um **briefing** c
 
 Receba os achados e as saídas das duas etapas da onda 2. Para cada achado, tente refutá-lo: releia o código, busque usos, e tente reproduzir com teste temporário **sem commit** no worktree, guardando a saída real. Descarte falsos positivos, ajuste severidades e registre o que não deu para reproduzir. Pronto quando entrega a lista final confirmada (achado, severidade, evidência com saída real, recomendação) e a lista dos descartados com o motivo.
 
-## Onda 4: `comentario` (inline, o próprio Ultron)
+## Onda 4: `comentario` (inline, o próprio agenX)
 
 1. Monte o comentário seguindo o arquivo `REVIEW_COMMENT` de `<CLI> session` (o padrão local do usuário, se ele criou um; senão [review-comment.md](review-comment.md)) e salve em arquivo temporário (no scratchpad). Antes de mostrar, tire das saídas coladas segredos, tokens e caminhos locais da sua máquina.
 2. Mostre o texto ao usuário no chat e **espere o ok explícito** (encerre o turno; a etapa fica `running`). Aplique ajustes que ele pedir. Aprovar o plano no gate não vale como ok para publicar.
@@ -80,7 +82,7 @@ Pronto quando o comentário foi publicado (ou o usuário decidiu não publicar),
 
 ## Agente do repo
 
-Arquivo: `~/.claude/ultron/cerebro/<repo>/Agente revisor.md`, uma nota do cérebro (aparece na aba Cérebro do dashboard), criado por `<CLI> agent <owner/repo> --init` a partir de [agent-template.md](agent-template.md). Tem o frontmatter (`name`, `repo`, `criado`, `atualizado`, `ultima_revisao`, `prs_revisadas`), o `## Papel` (revisor QA sênior, regras, padrão de comentário; igual em todos os repos) e o `## Contexto do repo` (o que muda de repo para repo).
+Arquivo: `~/.claude/agenx/cerebro/<repo>/Agentes/Revisor QA.md`, uma nota do cérebro e um agente do time do repositório (aparece na aba Cérebro do dashboard e em `<CLI> agents`), criado por `<CLI> agent <owner/repo> --init` a partir de [agent-template.md](agent-template.md). Tem o frontmatter (`name`, `nome`, `papel`, as faixas `simples`/`media`/`complexa`, `repo`, `criado`, `atualizado`, `ultima_revisao`, `prs_revisadas`), o `## Papel` (revisor QA sênior, regras, padrão de comentário; igual em todos os repos) e o `## Contexto do repo` (o que muda de repo para repo).
 
 Com `"agent": "<owner/repo>"` no plano, toda etapa `agent` da run começa pelo `AGENT_BLOCK`, o bloco `<agente-do-repo repo="..." arquivo="...">` que manda o subagente ler o arquivo. O texto do bloco é fixo por repo, e não muda quando o arquivo muda, então várias sessões do mesmo repo rodam em paralelo sem atrapalhar umas às outras. Escreva o bloco você mesmo, igual ao que a CLI imprime. Se ele faltar, o mod o acrescenta, mas no modo automático uma chamada alterada por hook é recusada e precisa ser reenviada.
 
@@ -88,4 +90,4 @@ Quem edita: a onda 1 atualiza o Contexto e a onda 4 fecha o ciclo. É a única n
 
 ## Vários repositórios / sessão pai
 
-A sessão do Ultron é a sessão pai: o usuário pede "revise o pr N do repositorio X" e o Ultron roda a revisão com o agente do repo X. Cada PR é uma run do Ultron com o agente do seu repo. A run é única por sessão, então revise uma PR por vez; para revisar outra, termine ou cancele a atual (`stop`). `<CLI> agents` lista os repos conhecidos.
+A sessão do agenX é a sessão pai: o usuário pede "revise o pr N do repositorio X" e o agenX roda a revisão com o agente do repo X. Cada PR é uma run do agenX com o agente do seu repo. A run é única por sessão, então revise uma PR por vez; para revisar outra, termine ou cancele a atual (`stop`). `<CLI> agents` lista os repos conhecidos.

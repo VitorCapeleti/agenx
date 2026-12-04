@@ -143,7 +143,7 @@ export const isBusy = s => Boolean(s.run && !isTerminal(s.run.status))
 
 // ---------------------------------------------------------------- tasks
 
-/** Cleans the text a person typed into one `/ultron` argument line. */
+/** Cleans the text a person typed into one `/agenx` argument line. */
 export function cleanTask(prompt) {
   const text = String(prompt ?? '')
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
@@ -154,7 +154,7 @@ export function cleanTask(prompt) {
   return { text }
 }
 
-/** Leaves the task for the session's mod, which runs `/ultron <task>` there. */
+/** Leaves the task for the session's mod, which runs `/agenx <task>` there. */
 export function queueTask(sid, text) {
   mkdirSync(SESSIONS_DIR, { recursive: true })
   const task = { id: randomUUID(), prompt: text, at: Date.now() }
@@ -172,21 +172,22 @@ const UNSAFE_PATH = /[;&|<>^"`$%!\r\n]/
  * The values reach the launcher through the environment, never through a
  * command line it parses.
  */
-export function openInTerminal(sid, cwd) {
+export function openInTerminal(sid, cwd, isNew = false) {
   if (!SESSION_ID.test(sid)) return { error: 'sessão inválida' }
   if (!cwd || !existsSync(cwd) || !statSync(cwd).isDirectory()) return { error: 'a pasta da sessão não existe mais' }
   if (UNSAFE_PATH.test(cwd)) return { error: 'a pasta da sessão tem caracteres que o terminal não aceita; abra à mão' }
-  const env = { ...process.env, ULTRON_OPEN_CWD: cwd, ULTRON_OPEN_SID: sid }
+  const flag = isNew ? '--session-id' : '--resume'
+  const env = { ...process.env, AGENX_OPEN_CWD: cwd, AGENX_OPEN_SID: sid, AGENX_OPEN_FLAG: flag }
   let cmd
   let args
   if (process.platform === 'win32') {
     cmd = 'powershell.exe'
-    args = ['-NoProfile', '-NonInteractive', '-Command', "Start-Process -FilePath 'cmd.exe' -WorkingDirectory $env:ULTRON_OPEN_CWD -ArgumentList '/k','claude','--resume',$env:ULTRON_OPEN_SID"]
+    args = ['-NoProfile', '-NonInteractive', '-Command', "Start-Process -FilePath 'cmd.exe' -WorkingDirectory $env:AGENX_OPEN_CWD -ArgumentList '/k','claude',$env:AGENX_OPEN_FLAG,$env:AGENX_OPEN_SID"]
   } else if (process.platform === 'darwin') {
     cmd = 'osascript'
-    args = ['-e', 'tell application "Terminal" to do script "cd " & quoted form of (system attribute "ULTRON_OPEN_CWD") & " && claude --resume " & (system attribute "ULTRON_OPEN_SID")', '-e', 'tell application "Terminal" to activate']
+    args = ['-e', 'tell application "Terminal" to do script "cd " & quoted form of (system attribute "AGENX_OPEN_CWD") & " && claude " & (system attribute "AGENX_OPEN_FLAG") & " " & (system attribute "AGENX_OPEN_SID")', '-e', 'tell application "Terminal" to activate']
   } else {
-    return { error: `abra um terminal em ${cwd} e rode: claude --resume ${sid}` }
+    return { error: `abra um terminal em ${cwd} e rode: claude ${flag} ${sid}` }
   }
   try {
     spawn(cmd, args, { env, detached: true, stdio: 'ignore', windowsHide: true }).unref()

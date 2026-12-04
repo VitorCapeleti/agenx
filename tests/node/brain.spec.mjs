@@ -8,14 +8,14 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const HOME = mkdtempSync(join(tmpdir(), 'ultron-brain-'))
-process.env.ULTRON_HOME = HOME
+const HOME = mkdtempSync(join(tmpdir(), 'agenx-brain-'))
+process.env.AGENX_HOME = HOME
 const brain = await import('../../bin/lib/brain.mjs')
 const B = join(HOME, 'cerebro')
 const PORT = 46000 + Math.floor(Math.random() * 1000)
 const BASE = `http://127.0.0.1:${PORT}`
-const env = { ...process.env, ULTRON_HOME: HOME, ULTRON_PORT: String(PORT) }
-const cli = (...args) => execFileSync(process.execPath, [join(ROOT, 'bin', 'ultron.mjs'), ...args], { env, encoding: 'utf8', stdio: 'pipe' })
+const env = { ...process.env, AGENX_HOME: HOME, AGENX_PORT: String(PORT) }
+const cli = (...args) => execFileSync(process.execPath, [join(ROOT, 'bin', 'agenx.mjs'), ...args], { env, cwd: HOME, encoding: 'utf8', stdio: 'pipe' })
 
 const put = (rel, text) => {
   const file = join(B, ...rel.split('/'))
@@ -133,10 +133,10 @@ test('a note comes from its template; a rename carries the links; the trash keep
 test('saving over a note that changed since it was opened is a conflict, not an overwrite', () => {
   const path = 'api-pagamentos/Conceitos/Fila.md'
   const opened = brain.readNote(path)
-  put(path, '# Fila\n\nO Ultron escreveu aqui.\n')
+  put(path, '# Fila\n\nO agenX escreveu aqui.\n')
   const stale = brain.writeNote(path, '# Fila\n\nminha versão\n', opened.mtime - 5000)
   assert.equal(stale.conflict, true)
-  assert.match(readFileSync(join(B, path), 'utf8'), /O Ultron escreveu aqui/)
+  assert.match(readFileSync(join(B, path), 'utf8'), /O agenX escreveu aqui/)
   const fresh = brain.writeNote(path, '# Fila\n\nminha versão\n', statSync(join(B, path)).mtimeMs)
   assert.equal(fresh.ok, true)
 })
@@ -187,9 +187,11 @@ test('the CLI finds the repo, searches, reads a section and moves the old agents
   writeFileSync(join(HOME, 'agents', 'acme__loja.md'), '---\nname: revisor-loja\nrepo: acme/loja\nprs_revisadas: [7]\n---\n## Papel\nx\n')
   const agents = cli('agents')
   assert.match(agents, /revisor-loja · acme\/loja .* 1 PR\(s\)/)
-  const note = readFileSync(join(B, 'loja', 'Agente revisor.md'), 'utf8')
+  const note = readFileSync(join(B, 'loja', 'Agentes', 'Revisor QA.md'), 'utf8')
   assert.match(note, /^---\ntipo: agente\nname: revisor-loja/)
   assert.ok(existsSync(join(HOME, 'agents', 'acme__loja.md.migrado')))
-  assert.match(readFileSync(join(B, 'loja/Projetos/loja.md'), 'utf8'), /\[\[loja\/Agente revisor\]\]/)
-  assert.match(cli('agent', 'acme/loja'), /AGENT_FILE: .*cerebro[\\/]loja[\\/]Agente revisor\.md/)
+  assert.match(note, /\npapel: checker-critical\n/, 'the reviewer gets the agent fields')
+  assert.match(note, /\nmedia: opus\/high\n/)
+  assert.match(readFileSync(join(B, 'loja/Projetos/loja.md'), 'utf8'), /\[\[loja\/Agentes\/Revisor QA\]\]/)
+  assert.match(cli('agent', 'acme/loja'), /AGENT_FILE: .*cerebro[\\/]loja[\\/]Agentes[\\/]Revisor QA\.md/)
 })

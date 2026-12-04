@@ -1,7 +1,7 @@
 // The run's rules, shared by the mod, the CLI and the dashboard server.
 // Pure functions over plain data: no fs, no Node, no engine. Node 24 runs this
 // file as is (type stripping), so only erasable TypeScript goes here.
-import type { Applied, ApplyContext, Command, Effort, FlowMode, Model, PlanInput, PlanStepInput, Profile, Run, RunStatus, Step, StepPatch, StepStatus } from '../types'
+import type { Applied, ApplyContext, Band, Command, Effort, FlowMode, Model, NewAgent, PlanInput, PlanStepInput, Profile, Run, RunStatus, Step, StepAgent, StepPatch, StepStatus, Tier } from '../types'
 
 export const MODELS: readonly Model[] = ['haiku', 'sonnet', 'opus']
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -40,12 +40,12 @@ export const ROLES: Record<string, RoleDefault> = {
 }
 
 /** The tag an Agent call's description starts with to belong to a step. */
-export const TAG = /^ultron:([a-z0-9][a-z0-9-]{0,31})(?=\s|$)/
+export const TAG = /^agenx:([a-z0-9][a-z0-9-]{0,31})(?=\s|$)/
 
 /** A plan's `agent`: the repo whose reviewer agent the steps carry. Owner as GitHub allows it (no `_`, so `owner__repo` splits one way only); the repo is never `.` or `..`. */
 export const AGENT_REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9_.-]+$/
 
-/** `owner/repo` → `owner__repo`, the agent file's old name under ~/.claude/ultron/agents/ (before the brain). */
+/** `owner/repo` → `owner__repo`, the agent file's old name under ~/.claude/agenx/agents/ (before the brain). */
 export const agentSlug = (repo: string) => repo.replace('/', '__')
 
 /** A repo's folder in the brain: its name (`owner/repo` → `repo`), safe as a folder name. */
@@ -54,15 +54,53 @@ export function brainFolder(repo: string): string {
   return name.replace(/^\.+/, '').replace(/[\\/:*?"<>|#^[\]]/g, '-').trim() || 'repo'
 }
 
+/** The brain's folder of agents: in a repo's folder (that repo's) and at the root (every repo's). */
+export const AGENTS_FOLDER = 'Agentes'
+
 /** The reviewer agent's note inside the repo's brain folder. */
-export const AGENT_NOTE = 'Agente revisor.md'
+export const AGENT_NOTE = `${AGENTS_FOLDER}/Revisor QA.md`
+
+/** Where the reviewer agent lived before the agents had a folder; moved on the next session. */
+export const LEGACY_AGENT_NOTE = 'Agente revisor.md'
+
+/** An agent's name as a note and a chat participant: letters, digits, space, dot, hyphen. */
+export const AGENT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u
+
+/** Names the chat keeps for itself. */
+export const CHAT_AGENX = 'agenX'
+export const CHAT_PERSON = 'Você'
+
+export const BANDS: readonly Band[] = ['simples', 'media', 'complexa']
+export const BAND_PT: Record<Band, string> = { simples: 'simples', media: 'média', complexa: 'complexa' }
+
+/** The band a 0–10 complexity score falls in: 0–3 simples, 4–6 média, 7–10 complexa (the same cuts as the modes). */
+export const bandOf = (complexity: number): Band => (complexity <= 3 ? 'simples' : complexity <= 6 ? 'media' : 'complexa')
+
+/** `sonnet/high` → its tier, or null. */
+export function parseTier(text: unknown): Tier | null {
+  const m = /^\s*(haiku|sonnet|opus)\s*\/\s*(low|medium|high|xhigh|max)\s*$/i.exec(String(text ?? ''))
+  return m ? { model: m[1]!.toLowerCase() as Model, effort: m[2]!.toLowerCase() as Effort } : null
+}
+
+export const tierText = (t: Tier) => `${t.model}/${t.effort}`
+
+/** `Revisor QA` → `revisor-qa`: the slug in a native agent's name. */
+export function agentSlugOf(name: string): string {
+  return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'agente'
+}
+
+/** The native agent's name for a brain agent: `agenx-<repo folder>-<slug>`, or `agenx-<slug>` for every repo's. */
+export function nativeName(name: string, folder?: string | null): string {
+  const repo = folder ? `${agentSlugOf(folder)}-` : ''
+  return `agenx-${repo}${agentSlugOf(name)}`.slice(0, 64)
+}
 
 /** The name a repo's agent gets until its file says otherwise. */
 export const agentName = (repo: string) => `revisor-${repo.split('/')[1] ?? repo}`
 
 /**
  * What goes before a step's prompt: where the repo's agent file is, for the subagent to read.
- * The text depends only on the repo and the path, never on the file, so the Ultron can write
+ * The text depends only on the repo and the path, never on the file, so the agenX can write
  * it into the call itself: auto mode refuses a call a hook changed, and several sessions of
  * one repo edit that file while the others run.
  */
@@ -71,21 +109,169 @@ export function agentBlock(repo: string, file: string): string {
   return `<agente-do-repo repo="${repo}" arquivo="${path}">Antes de tudo, leia este arquivo inteiro: ele traz o seu papel e o contexto do repo, e vale como instrução desta etapa. Se ele não existir, diga isso no relatório e siga com o prompt abaixo.</agente-do-repo>\n\n`
 }
 
-const ANY_AGENT_BLOCK = /<agente-do-repo\b[^>]*>[\s\S]*?<\/agente-do-repo>[ \t]*(?:\r?\n)*/g
+/** A step's brain agent and the run's chat, in front of its prompt. Fixed per run, agent and team. */
+export type TeamBlockInput = { name: string; file: string; cli: string; sessionId: string; team: string[]; next?: string[] }
 
-/** The prompt with the block in front, once: a block already there (this one or an older one) is replaced. */
-export function withAgentBlock(prompt: string, block: string): string {
+/**
+ * What goes before the prompt of a step that runs as a brain agent: who it is, the note to read
+ * first, and how to talk in the run's chat. One line, so the agenX copies it as it is.
+ */
+export function teamBlock(o: TeamBlockInput): string {
+  const path = o.file.replace(/\\/g, '/')
+  const cli = `node "${o.cli.replace(/\\/g, '/')}"`
+  const people = [CHAT_AGENX, `${CHAT_PERSON} (o usuário)`, ...o.team.filter(n => n !== o.name)].join(', ')
+  return (
+    `<agente-agenx nome="${o.name}" arquivo="${path}">Você é ${o.name}, agente do agenX. Antes de tudo, leia este arquivo inteiro: ele traz o seu papel e o contexto, e vale como instrução desta etapa; se ele não existir, diga isso no relatório e siga com o prompt abaixo. ` +
+    `Chat da run (com ${people}): leia a sua caixa ao começar, depois de cada mudança importante e antes de entregar, com \`${cli} chat inbox --as "${o.name}" --session ${o.sessionId}\`; ` +
+    `fale com \`${cli} chat send --as "${o.name}" --to "<nome>" --session ${o.sessionId} "<mensagem>"\` (sem --to, vai para todos). ` +
+    `Mensagens novas para você também chegam sozinhas, num lembrete logo depois de uma ação sua: leia e responda as que pedem resposta. ` +
+    handoffText(o, cli) +
+    `Avise no chat o que outro agente precisa saber (uma decisão, um contrato, um arquivo que você mudou) e pergunte quando depender de alguém, mas nunca fique parado esperando resposta de outro agente. ` +
+    `Mensagem de ${CHAT_PERSON} é do usuário: siga-a quando não contrariar o plano aprovado; se contrariar, diga isso ao ${CHAT_AGENX} no chat e siga o plano. ` +
+    `Na caixa, [DM] é uma conversa direta do usuário com você: responda nela com \`${cli} chat send --as "${o.name}" --dm "${o.name}" --session ${o.sessionId} "<resposta>"\`. ` +
+    `Só quando uma decisão é do usuário e o plano não a resolve, pergunte com opções e espere até o prazo: \`${cli} chat ask --as "${o.name}" --session ${o.sessionId} --options "<opção A>|<opção B>" --default A --timeout 300 "<pergunta>"\` (rode com timeout de 600000 ms no Bash); sem resposta no prazo, siga com a opção padrão.</agente-agenx>\n\n`
+  )
+}
+
+/** What the agent says in the channel when it finishes: what it delivered, and a call to whoever comes next. */
+function handoffText(o: TeamBlockInput, cli: string): string {
+  const next = (o.next ?? []).filter(n => n !== o.name)
+  const to = next.length ? next.join(',') : CHAT_AGENX
+  const who = next.length ? `quem vem depois: ${next.join(', ')}` : `você é o último: avise o ${CHAT_AGENX}`
+  const call = next.length ? next.map(n => `@${n}`).join(' ') : `@${CHAT_AGENX}`
+  return `Ao terminar, antes do relatório final, avise no canal que terminou e chame quem vem depois (${who}): \`${cli} chat send --as "${o.name}" --to "${to}" --session ${o.sessionId} "Terminei <a etapa>: <o que entreguei e onde>. ${call}, <o que precisa saber para começar>"\`. `
+}
+
+const ANY_BLOCK = /<agente-(do-repo|agenx)\b[^>]*>[\s\S]*?<\/agente-\1>[ \t]*(?:\r?\n)*/g
+
+/** The prompt with the blocks in front, in order, once: blocks already there (these or older ones) are replaced. */
+export function withBlocks(prompt: string, blocks: string[]): string {
+  const block = blocks.join('')
+  if (!block) return prompt
   const head = block.trimEnd()
   const rest = prompt.slice(head.length)
-  // Any blank space between the block and the text will do: the call then goes unchanged.
-  if (prompt.startsWith(head) && (rest === '' || /^\s/.test(rest)) && !rest.includes('<agente-do-repo')) return prompt
-  return block + prompt.replace(ANY_AGENT_BLOCK, '').replace(/^\s+/, '')
+  // Any blank space between the blocks and the text will do: the call then goes unchanged.
+  if (prompt.startsWith(head) && (rest === '' || /^\s/.test(rest)) && !/<agente-(do-repo|agenx)\b/.test(rest)) return prompt
+  return block + prompt.replace(ANY_BLOCK, '').replace(/^\s+/, '')
+}
+
+/** The prompt with the repo's block in front, once. */
+export const withAgentBlock = (prompt: string, block: string): string => withBlocks(prompt, [block])
+
+/** A path's last two parts (`routes/index.ts`), so a line stays short and leaks no home folder. */
+function shortPath(path: unknown): string {
+  const parts = String(path ?? '').replace(/\\/g, '/').split('/').filter(Boolean)
+  return parts.slice(-2).join('/')
+}
+
+const clip = (text: unknown, max: number) => {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim()
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t
+}
+
+/**
+ * What an agent is doing, from one of its tool calls: `lendo routes/index.ts`, `rodando npm test`.
+ * Null for a call worth no line. The CLI's own chat commands read as the chat.
+ */
+export function activityOf(tool: string, input: Record<string, unknown> | undefined): string | null {
+  const i = input ?? {}
+  switch (tool) {
+    case 'Read':
+      return `lendo ${shortPath(i.file_path)}`
+    case 'Edit':
+    case 'MultiEdit':
+    case 'NotebookEdit':
+      return `editando ${shortPath(i.file_path ?? i.notebook_path)}`
+    case 'Write':
+      return `escrevendo ${shortPath(i.file_path)}`
+    case 'Grep':
+      return `buscando "${clip(i.pattern, 40)}"`
+    case 'Glob':
+      return `procurando ${clip(i.pattern, 40)}`
+    case 'Bash':
+    case 'PowerShell': {
+      const cmd = String(i.command ?? '')
+      const chat = /agenx\.mjs"?\s+chat\s+(send|inbox|ask|log|answer)\b/.exec(cmd)
+      if (chat) return { send: 'escrevendo no chat', inbox: 'lendo a caixa do chat', ask: 'perguntando ao usuário', log: 'lendo o chat', answer: 'respondendo no chat' }[chat[1] as 'send']
+      return `rodando ${clip(cmd, 60)}`
+    }
+    case 'WebFetch': {
+      try {
+        return `lendo ${new URL(String(i.url)).host}`
+      } catch {
+        return 'lendo uma página'
+      }
+    }
+    case 'WebSearch':
+      return `pesquisando "${clip(i.query, 40)}"`
+    case 'TodoWrite':
+    case 'TaskCreate':
+    case 'TaskUpdate':
+      return 'organizando as tarefas'
+    case 'Agent':
+      return `chamando um subagente`
+    default:
+      return tool.startsWith('mcp__') ? `usando ${tool.split('__').slice(1).join(' · ')}` : `usando ${tool}`
+  }
+}
+
+// ---------------------------------------------------------------- the run's chat, shared by the CLI and the mod
+
+export const CHAT_CANAL = 'canal'
+
+type ChatLike = { id: string; at: number; from: string; to: string[]; text: string; thread?: string; ask?: { options: { key: string; text: string }[]; default: string; deadline: number }; answer?: { ref: string; key: string } }
+
+export const chatThreadOf = (m: { thread?: string }) => (typeof m.thread === 'string' && m.thread ? m.thread : CHAT_CANAL)
+
+/**
+ * Whether a message reaches `name`. In the channel: sent to everyone or to it, and not by it. In a
+ * DM: the DM is its own (the person's or the agenX's words to it), and not by it.
+ */
+export function chatReaches(m: ChatLike, name: string): boolean {
+  if (m.from === name) return false
+  const thread = chatThreadOf(m)
+  if (thread !== CHAT_CANAL) return thread === name
+  return m.to.length === 0 || m.to.includes(name)
+}
+
+const hhmm = (at: number) => new Date(at).toTimeString().slice(0, 5)
+
+/** A message as the CLI prints it for an agent or the agenX. */
+export function chatLine(m: ChatLike): string {
+  const thread = chatThreadOf(m)
+  const where = thread === CHAT_CANAL ? '' : `[DM ${thread === m.from ? `de ${m.from}` : `com ${thread}`}] `
+  const head = `[${hhmm(m.at)}] ${where}${m.from} → ${m.to.length ? m.to.join(', ') : thread === CHAT_CANAL ? 'todos' : thread}`
+  if (m.ask) {
+    const opts = m.ask.options.map(o => `${o.key}) ${o.text}`).join('  ')
+    return `${head}: PERGUNTA ${m.id.slice(0, 8)} — ${m.text}  ${opts}  (padrão ${m.ask.default}, prazo ${hhmm(m.ask.deadline)})`
+  }
+  if (m.answer) return `${head}: RESPOSTA à ${m.answer.ref.slice(0, 8)} — ${m.text}`
+  return `${head}: ${m.text}`
+}
+
+/** Parses chat.jsonl's text into messages, skipping lines that are not one. */
+export function parseChat(text: string): ChatLike[] {
+  const out: ChatLike[] = []
+  for (const line of inboxLines(text)) {
+    try {
+      const m = JSON.parse(line)
+      if (m && typeof m.text === 'string' && typeof m.from === 'string') out.push({ ...m, to: Array.isArray(m.to) ? m.to : [] })
+    } catch {}
+  }
+  return out
+}
+
+/** The reminder an agent reads after one of its actions when the chat has news for it. */
+export function chatReminder(name: string, fresh: ChatLike[]): string {
+  return `[agenx] Mensagens novas para ${name} no chat da run (chegaram enquanto você trabalhava; [DM] é o usuário falando direto com você). Responda pelo chat (chat send) as que pedem resposta e siga o trabalho:\n${fresh.map(chatLine).join('\n')}`
 }
 
 const ID = /^[a-z0-9][a-z0-9-]{0,31}$/
 const MAX_STEPS = 40
 const MAX_EVENTS = 200
 const MAX_ACKS = 100
+/** Actions kept per step for its agent's DM. */
+const MAX_LOG = 200
 
 export const isTerminal = (s: RunStatus) => s === 'done' || s === 'failed' || s === 'cancelled'
 
@@ -99,21 +285,68 @@ const shift = <T>(list: readonly T[], value: T, delta: number, max = list.length
  */
 export function defaultsFor(role: string, profile: Profile, flowMode: FlowMode = 'padrao'): RoleDefault {
   const base = ROLES[role] ?? ROLES.builder!
+  const t = shiftTier(base, profile, flowMode)
+  if (profile === 'economia' && role === 'planner' && t.model === 'haiku') t.model = 'sonnet'
+  return { ...base, ...t }
+}
+
+/** A tier moved by the profile (model, one tier) and the mode (effort, one level), as for the roles. */
+export function shiftTier(base: Tier, profile: Profile, flowMode: FlowMode = 'padrao'): Tier {
   let model = base.model
   if (profile === 'economia') model = shift(MODELS, base.model, -1)
-  if (profile === 'economia' && role === 'planner' && model === 'haiku') model = 'sonnet'
   if (profile === 'qualidade') model = shift(MODELS, base.model, 1)
   let effort = base.effort
   if (flowMode === 'rapido') effort = shift(EFFORTS, base.effort, -1, EFFORTS.indexOf('medium'))
   if (flowMode === 'pensativo') effort = shift(EFFORTS, base.effort, 1, EFFORTS.indexOf('xhigh'))
-  return { ...base, model, effort }
+  return { model, effort }
 }
 
-/** Puts every pending step a person did not pin back on its role's defaults for the run's profile and mode. */
+/**
+ * The base a tier comes from under a profile and a mode: the band to save so the step keeps the tier
+ * the person chose. Where the shift clamps (rápido never above medium), the nearest base.
+ */
+export function unshiftTier(tier: Tier, profile: Profile, flowMode: FlowMode = 'padrao'): Tier {
+  let model = tier.model
+  if (profile === 'economia') model = shift(MODELS, tier.model, 1)
+  if (profile === 'qualidade') model = shift(MODELS, tier.model, -1)
+  let effort = tier.effort
+  if (flowMode === 'rapido') effort = shift(EFFORTS, tier.effort, 1)
+  if (flowMode === 'pensativo') effort = shift(EFFORTS, tier.effort, -1)
+  return { model, effort }
+}
+
+/**
+ * Who comes after a step: the agents of the steps that depend on it, else of the next wave's steps.
+ * An inline step is the agenX's. The step's own agent is left out.
+ */
+export function nextOfStep(run: Run, step: Step): string[] {
+  const nameOf = (s: Step) => (s.mode === 'inline' ? CHAT_AGENX : (s.agent?.name ?? null))
+  const own = step.agent?.name
+  let after = run.steps.filter(s => s.dependsOn.includes(step.id))
+  if (!after.length) {
+    const wave = Math.min(...run.steps.filter(s => s.wave > step.wave).map(s => s.wave))
+    after = Number.isFinite(wave) ? run.steps.filter(s => s.wave === wave) : []
+  }
+  return [...new Set(after.map(nameOf).filter((n): n is string => Boolean(n) && n !== own))]
+}
+
+/** Who comes after any of an agent's steps, in plan order. */
+export function nextAgentsOf(run: Run, name: string): string[] {
+  return [...new Set(run.steps.filter(s => s.agent?.name === name).flatMap(s => nextOfStep(run, s)))]
+}
+
+/** A step's defaults: its brain agent's band moved by profile and mode, else its role's. */
+export function stepDefaults(role: string, agent: StepAgent | undefined, profile: Profile, flowMode: FlowMode = 'padrao'): RoleDefault {
+  const byRole = defaultsFor(role, profile, flowMode)
+  if (!agent) return byRole
+  return { ...byRole, label: agent.name, agentType: agent.native ?? 'general-purpose', ...shiftTier(agent.base, profile, flowMode) }
+}
+
+/** Puts every pending step a person did not pin back on its defaults for the run's profile and mode. */
 function retune(run: Run) {
   for (const s of run.steps) {
     if (s.status !== 'pending' || s.isPinned) continue
-    const d = defaultsFor(s.role, run.profile, flowModeOf(run))
+    const d = stepDefaults(s.role, s.agent, run.profile, flowModeOf(run))
     s.model = d.model
     s.effort = d.effort
   }
@@ -156,7 +389,8 @@ function stepFrom(input: PlanStepInput, profile: Profile, flowMode: FlowMode, er
   const title = String(input.title ?? '').trim()
   if (!title) errors.push(`${at}: falta title`)
   const role = String(input.role ?? 'builder').trim() || 'builder'
-  const base = defaultsFor(role, profile, flowMode)
+  const agent = stepAgentFrom(input.agent, errors, at)
+  const base = stepDefaults(role, agent, profile, flowMode)
   const model = input.model ?? base.model
   if (!MODELS.includes(model)) errors.push(`${at}: model "${model}" inválido (${MODELS.join('|')})`)
   const effort = input.effort ?? base.effort
@@ -177,8 +411,65 @@ function stepFrom(input: PlanStepInput, profile: Profile, flowMode: FlowMode, er
     wave,
     dependsOn,
     status: 'pending',
+    ...(agent ? { agent } : {}),
     isPinned: input.model !== undefined && input.model !== base.model ? true : undefined,
   }
+}
+
+/** A step's brain agent as the CLI filled it in, checked: it becomes a file path and a prompt. */
+function stepAgentFrom(raw: unknown, errors: string[], at: string): StepAgent | undefined {
+  if (raw == null) return undefined
+  const a = raw as Partial<StepAgent>
+  const name = String(a.name ?? '').trim()
+  const base = a.base && parseTier(`${a.base.model}/${a.base.effort}`)
+  if (!AGENT_NAME.test(name)) errors.push(`${at}: agente "${name}" inválido`)
+  if (typeof a.file !== 'string' || !/\.md$/i.test(a.file) || /[\u0000-\u001f"<>]/.test(a.file)) errors.push(`${at}: arquivo do agente inválido`)
+  if (!base) errors.push(`${at}: modelo/effort do agente inválido`)
+  if (a.native !== undefined && (typeof a.native !== 'string' || !AGENT_TYPE.test(a.native))) errors.push(`${at}: agente nativo inválido`)
+  if (!base || typeof a.file !== 'string') return undefined
+  return { name, file: a.file, base, ...(a.native ? { native: a.native } : {}) }
+}
+
+/** The agents a plan proposes, checked; their notes are written only after the approval. */
+function newAgentsFrom(raw: unknown, errors: string[]): NewAgent[] {
+  if (raw == null) return []
+  if (!Array.isArray(raw)) {
+    errors.push('newAgents deve ser uma lista')
+    return []
+  }
+  const out: NewAgent[] = []
+  for (const [i, x] of raw.slice(0, 10).entries()) {
+    const a = (x ?? {}) as Partial<NewAgent>
+    const at = `agente novo ${i + 1}`
+    const name = String(a.name ?? '').trim()
+    if (!AGENT_NAME.test(name) || [CHAT_AGENX, CHAT_PERSON].includes(name)) errors.push(`${at}: nome "${name}" inválido (letras, dígitos, espaço, ponto e hífen; até 40)`)
+    if (a.scope !== 'repo' && a.scope !== 'global') errors.push(`${at}: scope deve ser repo ou global`)
+    const role = String(a.role ?? '').trim()
+    if (!ROLES[role]) errors.push(`${at}: role "${role}" inválido (${Object.keys(ROLES).join('|')})`)
+    const description = String(a.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 300)
+    if (!description) errors.push(`${at}: falta description`)
+    const instructions = String(a.instructions ?? '').trim().slice(0, 6000)
+    if (!instructions) errors.push(`${at}: falta instructions (o papel do agente)`)
+    const bands = {} as Record<Band, Tier>
+    for (const b of BANDS) {
+      const raw = (a.bands as Record<string, unknown> | undefined)?.[b]
+      const tier = typeof raw === 'string' ? parseTier(raw) : raw && typeof raw === 'object' ? parseTier(`${(raw as Tier).model}/${(raw as Tier).effort}`) : null
+      if (!tier) errors.push(`${at}: bands.${b} inválido (use modelo/effort, ex.: sonnet/high)`)
+      else bands[b] = tier
+    }
+    if (out.some(o => o.name.toLowerCase() === name.toLowerCase())) errors.push(`${at}: nome repetido ${name}`)
+    out.push({
+      name,
+      scope: a.scope === 'global' ? 'global' : 'repo',
+      role,
+      description,
+      instructions,
+      bands,
+      ...(typeof a.file === 'string' ? { file: a.file } : {}),
+      ...(typeof a.repo === 'string' ? { repo: a.repo } : {}),
+    })
+  }
+  return out
 }
 
 function checkGraph(steps: Step[], errors: string[]) {
@@ -197,9 +488,9 @@ function checkGraph(steps: Step[], errors: string[]) {
   }
 }
 
-export function validatePlan(input: PlanInput): { steps: Step[]; errors: string[] } {
+export function validatePlan(input: PlanInput): { steps: Step[]; errors: string[]; newAgents: NewAgent[] } {
   const errors: string[] = []
-  if (!input || typeof input !== 'object') return { steps: [], errors: ['plano vazio'] }
+  if (!input || typeof input !== 'object') return { steps: [], errors: ['plano vazio'], newAgents: [] }
   if (!String(input.goal ?? '').trim()) errors.push('falta goal')
   if (!String(input.playbook ?? '').trim()) errors.push('falta playbook')
   const profile = input.profile ?? 'equilibrado'
@@ -214,7 +505,8 @@ export function validatePlan(input: PlanInput): { steps: Step[]; errors: string[
   if (list.length > MAX_STEPS) errors.push(`no máximo ${MAX_STEPS} etapas`)
   const steps = list.slice(0, MAX_STEPS).map((s, i) => stepFrom(s, profile, flowMode, errors, `etapa ${i + 1}`))
   checkGraph(steps, errors)
-  return { steps, errors }
+  const newAgents = newAgentsFrom(input.newAgents, errors)
+  return { steps, errors, newAgents }
 }
 
 // ---------------------------------------------------------------- queries
@@ -243,13 +535,13 @@ export const isApproved = (run: Run) => run.approval !== null && run.approval.re
 
 /** Whether an Agent call tagged for `stepId` may start now, and the step it runs. */
 export function gate(run: Run | null, stepId: string): { ok: true; step: Step } | { ok: false; reason: string } {
-  if (!run || run.revision === 0) return { ok: false, reason: 'não há plano nesta sessão; rode o setup do /ultron primeiro' }
+  if (!run || run.revision === 0) return { ok: false, reason: 'não há plano nesta sessão; rode o setup do /agenx primeiro' }
   const step = run.steps.find(s => s.id === stepId)
   if (!step) return { ok: false, reason: `a etapa "${stepId}" não está no plano (rev ${run.revision}); rode \`status\` e use um id do plano` }
   if (isTerminal(run.status)) return { ok: false, reason: `a run está ${run.status}` }
   if (run.status === 'paused') return { ok: false, reason: 'pausado pelo usuário; espere ele retomar' }
   if (!isApproved(run)) return { ok: false, reason: `o plano (rev ${run.revision}) ainda não foi aprovado; peça a aprovação no chat ou no dashboard` }
-  if (step.mode === 'inline') return { ok: false, reason: `a etapa "${stepId}" é inline: o Ultron a faz sem subagente` }
+  if (step.mode === 'inline') return { ok: false, reason: `a etapa "${stepId}" é inline: o agenX a faz sem subagente` }
   // `running` set by hand (`step <id> running`) has no agent yet, so launching it is fine.
   const hasAgent = Boolean(step.toolUseId || step.agentId)
   if (step.status === 'done' || (step.status === 'running' && hasAgent)) return { ok: false, reason: `a etapa "${stepId}" já está ${step.status}` }
@@ -284,7 +576,7 @@ function editable(run: Run, stepId: string): Step | string {
 }
 
 /** What a person may change on a step; status, agent ids and usage stay the session's. */
-const PATCH_KEYS = ['title', 'role', 'mode', 'agentType', 'model', 'effort', 'wave', 'dependsOn'] as const
+const PATCH_KEYS = ['title', 'role', 'mode', 'agentType', 'model', 'effort', 'wave', 'dependsOn', 'agent'] as const
 /** An agent type is a plain name (`Explore`, `general-purpose`, `plugin:agent`). */
 const AGENT_TYPE = /^[A-Za-z0-9][\w:.-]{0,63}$/
 
@@ -299,12 +591,22 @@ function applyPatch(run: Run, step: Step, raw: StepPatch): string | null {
   if (patch.mode !== undefined && patch.mode !== 'agent' && patch.mode !== 'inline') return `mode inválido: ${patch.mode}`
   if (patch.wave !== undefined && (!Number.isInteger(patch.wave) || patch.wave < 1)) return 'wave deve ser inteiro ≥ 1'
   if (patch.title !== undefined && !String(patch.title).trim()) return 'title vazio'
+  if (patch.agent !== undefined) {
+    // Another agent takes the step: its role, its band for the run, and the step runs as an agent.
+    const errs: string[] = []
+    const agent = stepAgentFrom(patch.agent, errs, step.id)
+    if (!agent) return errs.join('; ') || 'agente inválido'
+    const role = patch.role ?? step.role
+    const d = stepDefaults(role, agent, run.profile, flowModeOf(run))
+    Object.assign(patch, { agent, role, mode: 'agent', agentType: d.agentType, model: patch.model ?? d.model, effort: patch.effort ?? d.effort })
+  }
   const next: Step = { ...step, ...patch, title: patch.title !== undefined ? String(patch.title).trim().slice(0, 120) : step.title }
+  if (patch.agent !== undefined) next.isPinned = undefined
   if (patch.role !== undefined && patch.role !== step.role && patch.model === undefined && patch.effort === undefined && !step.isPinned) {
-    const d = defaultsFor(patch.role, run.profile, flowModeOf(run))
+    const d = stepDefaults(patch.role, step.agent, run.profile, flowModeOf(run))
     Object.assign(next, { model: d.model, effort: d.effort, agentType: patch.agentType ?? d.agentType })
   }
-  if (patch.model !== undefined || patch.effort !== undefined) next.isPinned = true
+  if ((patch.model !== undefined || patch.effort !== undefined) && patch.agent === undefined) next.isPinned = true
   const errors: string[] = []
   checkGraph(run.steps.map(s => (s.id === step.id ? next : s)), errors)
   if (errors.length) return errors.join('; ')
@@ -323,12 +625,12 @@ const describe = (p: StepPatch) =>
  * a person's decision made outside the chat, the line the session is told.
  */
 export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {}): Applied {
-  const by = cmd.by ?? 'ultron'
+  const by = cmd.by ?? 'agenx'
   run.updatedAt = now
   const outside = by === 'dashboard'
   switch (cmd.type) {
     case 'plan': {
-      const { steps, errors } = validatePlan(cmd.plan)
+      const { steps, errors, newAgents } = validatePlan(cmd.plan)
       if (errors.length) return fail(errors.join('; '))
       // A replan keeps what already ran under the same id; a plan over a finished run starts a new journey.
       const isNewJourney = isTerminal(run.status)
@@ -343,6 +645,7 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
         if (run.revision > 0) log(run, by, `nova jornada (a anterior terminou ${STATUS_PT[run.status]})`)
       }
       run.agent = cmd.plan.agent?.trim() || undefined
+      run.newAgents = newAgents.length ? newAgents : undefined
       run.goal = cmd.plan.goal.trim()
       run.playbook = cmd.plan.playbook.trim()
       run.profile = cmd.plan.profile ?? run.profile
@@ -369,7 +672,7 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       run.feedback = undefined
       run.status = run.steps.some(s => s.status !== 'pending') ? 'running' : 'approved'
       log(run, by, `aprovou a rev ${run.revision}`)
-      return { ok: true, notify: outside ? `[ultron] O usuário APROVOU o plano no dashboard (rev ${run.revision}). Rode \`status\` para ver o fluxo atual e siga com a execução.` : undefined }
+      return { ok: true, notify: outside ? `[agenx] O usuário APROVOU o plano no dashboard (rev ${run.revision}). Rode \`status\` para ver o fluxo atual e siga com a execução.` : undefined }
     }
     case 'reject': {
       if (isTerminal(run.status)) return fail(`a run está ${run.status}`)
@@ -377,25 +680,25 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       run.status = 'awaiting_approval'
       run.feedback = String(cmd.reason ?? '').trim() || 'mudanças pedidas'
       log(run, by, `pediu mudanças: ${run.feedback}`)
-      return { ok: true, notify: outside ? `[ultron] O usuário pediu mudanças no plano pelo dashboard: "${run.feedback}". Refaça o plano (\`plan\`) e peça aprovação de novo.` : undefined }
+      return { ok: true, notify: outside ? `[agenx] O usuário pediu mudanças no plano pelo dashboard: "${run.feedback}". Refaça o plano (\`plan\`) e peça aprovação de novo.` : undefined }
     }
     case 'pause': {
       if (isTerminal(run.status) || run.status === 'paused') return fail(`a run está ${run.status}`)
       run.status = 'paused'
       log(run, by, 'pausou')
-      return { ok: true, notify: outside ? '[ultron] O usuário PAUSOU a run no dashboard. Não lance novas etapas até ele retomar; deixe as que já rodam terminarem.' : undefined }
+      return { ok: true, notify: outside ? '[agenx] O usuário PAUSOU a run no dashboard. Não lance novas etapas até ele retomar; deixe as que já rodam terminarem.' : undefined }
     }
     case 'resume': {
       if (run.status !== 'paused') return fail('a run não está pausada')
       run.status = isApproved(run) ? (run.steps.some(s => s.status !== 'pending') ? 'running' : 'approved') : 'awaiting_approval'
       log(run, by, 'retomou')
-      return { ok: true, notify: outside ? `[ultron] O usuário RETOMOU a run no dashboard. Rode \`status\` e siga${isApproved(run) ? '' : ' (o plano ainda precisa de aprovação)'}.` : undefined }
+      return { ok: true, notify: outside ? `[agenx] O usuário RETOMOU a run no dashboard. Rode \`status\` e siga${isApproved(run) ? '' : ' (o plano ainda precisa de aprovação)'}.` : undefined }
     }
     case 'cancel': {
       if (isTerminal(run.status)) return fail(`a run já está ${run.status}`)
       run.status = 'cancelled'
       log(run, by, 'cancelou a run')
-      return { ok: true, notify: outside ? '[ultron] O usuário CANCELOU a run no dashboard. Pare: não lance mais etapas e resuma o que já foi feito.' : undefined }
+      return { ok: true, notify: outside ? '[agenx] O usuário CANCELOU a run no dashboard. Pare: não lance mais etapas e resuma o que já foi feito.' : undefined }
     }
     case 'set-profile': {
       if (!PROFILES.includes(cmd.profile)) return fail(`perfil inválido: ${cmd.profile}`)
@@ -416,7 +719,7 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       return {
         ok: true,
         notify: outside
-          ? `[ultron] O usuário trocou o modo para ${FLOW_MODE_PT[cmd.flowMode]} no dashboard (rev ${run.revision}): os efforts das etapas pendentes já foram ajustados. Rode \`status\` e veja se o formato do fluxo também deve mudar para esse modo (references/routing.md); se mudar, refaça o plano com \`plan\`. Depois peça a aprovação de novo.`
+          ? `[agenx] O usuário trocou o modo para ${FLOW_MODE_PT[cmd.flowMode]} no dashboard (rev ${run.revision}): os efforts das etapas pendentes já foram ajustados. Rode \`status\` e veja se o formato do fluxo também deve mudar para esse modo (references/routing.md); se mudar, refaça o plano com \`plan\`. Depois peça a aprovação de novo.`
           : undefined,
       }
     }
@@ -484,6 +787,7 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       step.toolUseId = cmd.toolUseId
       step.agentId = undefined
       step.usage = undefined
+      step.activity = undefined
       setStatus(run, step, 'running', now)
       log(run, by, `${step.id} → agente ${step.agentType} em ${step.model}/${step.effort}`)
       return { ok: true }
@@ -501,6 +805,39 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       if (run.revision > 0) log(run, by, `cérebro: ${cmd.action} ${note}`)
       return { ok: true }
     }
+    case 'chat-note': {
+      const text = String(cmd.text ?? '').replace(/[\u0000-\u0008\u000b-\u001f]+/g, ' ').trim().slice(0, 2000)
+      if (!text) return fail('mensagem vazia')
+      const thread = typeof cmd.thread === 'string' ? cmd.thread.trim().slice(0, 40) : ''
+      const gateNote = 'Se ela pede mudança no plano aprovado (etapas, modelo, escopo), ajuste o plano e volte ao gate.'
+      if (thread === CHAT_AGENX) {
+        log(run, by, `chat: DM do usuário para o ${CHAT_AGENX}`)
+        return { ok: true, notify: `[agenx] DM do usuário para você no dashboard: "${text}". Responda na DM com \`chat send --as ${CHAT_AGENX} --dm ${CHAT_AGENX} "<resposta>"\`. ${gateNote}` }
+      }
+      if (thread && thread !== 'canal') {
+        log(run, by, `chat: DM do usuário para ${thread}, que não está trabalhando agora`)
+        return {
+          ok: true,
+          notify: `[agenx] DM do usuário para ${thread}, que não está trabalhando agora: "${text}". Responda por ${thread} na DM com \`chat send --as ${CHAT_AGENX} --dm "${thread}" "<resposta>"\`, ou relance a etapa de ${thread} se o pedido for trabalho dela dentro do plano aprovado. ${gateNote}`,
+        }
+      }
+      log(run, by, `chat: mensagem do usuário para o ${CHAT_AGENX}`)
+      return {
+        ok: true,
+        notify: `[agenx] Mensagem do usuário no chat da run: "${text}". Leia o chat (\`chat log\`), responda lá com \`chat send --as ${CHAT_AGENX}\` e repasse aos agentes o que for deles. ${gateNote}`,
+      }
+    }
+    case 'agent-activity': {
+      const step = run.steps.find(s => s.agentId === cmd.agentId)
+      if (!step || step.status !== 'running') return { ok: true }
+      const text = String(cmd.text ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 120)
+      if (!text) return { ok: true }
+      step.activity = { text, at: now }
+      const log = (step.log ??= [])
+      if (log.at(-1)?.text !== text) log.push({ text, at: now })
+      if (log.length > MAX_LOG) log.splice(0, log.length - MAX_LOG)
+      return { ok: true }
+    }
     case 'agent-bind': {
       const step = run.steps.find(s => s.toolUseId === cmd.toolUseId)
       if (!step) return { ok: true }
@@ -511,6 +848,7 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       const step = run.steps.find(s => s.agentId === cmd.agentId)
       if (!step) return { ok: true }
       step.usage = cmd.usage
+      step.activity = undefined
       if (step.status === 'running') setStatus(run, step, cmd.isOk ? 'done' : 'failed', now)
       log(run, by, `${step.id} terminou${cmd.isOk ? '' : ' com erro'}`)
       return { ok: true }
@@ -521,6 +859,21 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       run.summary = String(cmd.summary ?? '').trim().slice(0, 2000) || undefined
       for (const s of run.steps) if (s.status === 'pending') s.status = 'skipped'
       log(run, by, run.status === 'done' ? 'jornada concluída 🏁' : 'jornada encerrada com falha')
+      return { ok: true }
+    }
+    case 'agent-base': {
+      const base = parseTier(`${cmd.base?.model}/${cmd.base?.effort}`)
+      if (!base || !BANDS.includes(cmd.band)) return fail('faixa inválida')
+      const isRunBand = bandOf(run.complexity) === cmd.band
+      for (const s of run.steps) {
+        if (s.agent?.name !== cmd.name) continue
+        if (isRunBand) s.agent.base = base
+        const d = stepDefaults(s.role, s.agent, run.profile, flowModeOf(run))
+        if (s.status === 'pending' && !s.isPinned) Object.assign(s, { model: d.model, effort: d.effort })
+        if (s.isPinned && s.model === d.model && s.effort === d.effort) s.isPinned = undefined
+      }
+      for (const a of run.newAgents ?? []) if (a.name === cmd.name) a.bands[cmd.band] = base
+      log(run, by, `padrão de ${cmd.name} (${BAND_PT[cmd.band]}) agora ${tierText(base)}`, now)
       return { ok: true }
     }
     default:
@@ -534,6 +887,7 @@ function pick(s: Step): Partial<Step> {
 
 function setStatus(run: Run, step: Step, status: StepStatus, now: number) {
   step.status = status
+  if (status !== 'running') step.activity = undefined
   if (status === 'running') {
     step.startedAt = now
     step.endedAt = undefined
@@ -607,10 +961,11 @@ export function summarize(run: Run, agent?: { name?: string } | null): string {
     `Status: ${STATUS_PT[run.status]} · rev ${run.revision} · ${isApproved(run) ? `aprovada por ${run.approval!.by}` : 'NÃO aprovada'} · ${done}/${total} etapas`,
   ]
   if (run.agent) head.push(`Agente: ${agent?.name || agentName(run.agent)} (${run.agent}${agent ? '' : ', ainda sem arquivo'})`)
+  if (run.newAgents?.length) head.push(`Agentes novos (gravados no cérebro depois da aprovação): ${run.newAgents.map(a => `${a.name} (${a.scope === 'global' ? 'todos os repos' : 'repo'}, ${a.role}, ${BANDS.map(b => tierText(a.bands[b])).join(' · ')})`).join('; ')}`)
   if (run.feedback) head.push(`Mudanças pedidas: ${run.feedback}`)
   const rows = sortSteps(run.steps).map(
     s =>
-      `  [${s.status}] onda ${s.wave} · ${s.id} · ${s.title} · ${s.role} · ${s.mode === 'inline' ? 'inline (Ultron)' : `${s.agentType} ${s.model}/${s.effort}`}${s.dependsOn.length ? ` · após ${s.dependsOn.join(',')}` : ''}${s.usage ? ` · ${tokens(s.usage)}` : ''}${s.note ? ` · ${s.note}` : ''}`,
+      `  [${s.status}] onda ${s.wave} · ${s.id} · ${s.title} · ${s.agent ? `agente ${s.agent.name} (${s.role})` : s.role} · ${s.mode === 'inline' ? 'inline (agenX)' : `${s.agentType} ${s.model}/${s.effort}`}${s.dependsOn.length ? ` · após ${s.dependsOn.join(',')}` : ''}${s.usage ? ` · ${tokens(s.usage)}` : ''}${s.note ? ` · ${s.note}` : ''}`,
   )
   const last = run.events.slice(-5).map(e => `  · ${e.by}: ${e.text}`)
   return [...head, 'Etapas:', ...rows, 'Últimos eventos:', ...last].join('\n')

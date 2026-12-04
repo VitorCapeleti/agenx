@@ -9,13 +9,13 @@ import { randomUUID } from 'node:crypto'
 
 import { AGENT_NOTE, agentName, applyInbox, brainFolder, inboxLines, newRun } from '../../core/run-core.ts'
 
-export const HOME = process.env.ULTRON_HOME || join(homedir(), '.claude', 'ultron')
+export const HOME = process.env.AGENX_HOME || join(homedir(), '.claude', 'agenx')
 export const ALIVE_MS = 6000
 
 export const DEFAULT_CONFIG = {
   version: 1,
   profile: 'equilibrado',
-  /** `auto`: the Ultron picks the mode from the task; or a fixed rapido | padrao | pensativo. */
+  /** `auto`: the agenX picks the mode from the task; or a fixed rapido | padrao | pensativo. */
   mode: 'auto',
   port: 4477,
   models: { cheap: 'haiku', standard: 'sonnet', strong: 'opus' },
@@ -77,7 +77,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
  * Leaves a command without waiting for its answer: in the inbox while the mod runs (it applies it on
  * its next pass), applied here otherwise. For notes that cost nothing if lost, like the brain's log.
  */
-export function enqueue(sessionId, command, by = 'ultron') {
+export function enqueue(sessionId, command, by = 'agenx') {
   const p = paths(sessionId)
   if (!existsSync(p.run)) return
   if (modAlive(sessionId)) appendFileSync(p.inbox, `${JSON.stringify({ ...command, id: randomUUID(), by, at: Date.now() })}\n`)
@@ -114,8 +114,8 @@ const BRAIN = join(HOME, 'cerebro')
 export const agentFile = repo => join(BRAIN, brainFolder(repo), AGENT_NOTE)
 
 /**
- * Moves the agents from ~/.claude/ultron/agents/ into the brain, once: `owner__repo.md` →
- * `cerebro/<repo>/Agente revisor.md`, with `tipo: agente` in the frontmatter. A note already there wins.
+ * Moves the agents from ~/.claude/agenx/agents/ into the brain, once: `owner__repo.md` →
+ * `cerebro/<repo>/Agentes/Revisor QA.md`, with `tipo: agente` in the frontmatter. A note already there wins.
  */
 export function migrateAgents() {
   if (!existsSync(AGENTS_DIR)) return []

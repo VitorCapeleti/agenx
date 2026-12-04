@@ -30,7 +30,7 @@ const unquote = s => s.trim().replace(/^(["'])(.*)\1$/, '$2')
 function h(tag, cls, ...children) {
   const node = document.createElement(tag)
   if (cls) node.className = cls
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c))
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c))
   return node
 }
 

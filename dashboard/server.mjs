@@ -1,4 +1,4 @@
-// Dashboard local do Ultron: http://127.0.0.1:<porta>. Sem dependências.
+// Dashboard local do agenX: http://127.0.0.1:<porta>. Sem dependências.
 // Lê run.json e só escreve na inbox (comandos), nunca no run.json direto.
 import { createServer } from 'node:http'
 import { stripTypeScriptTypes } from 'node:module'
@@ -10,12 +10,16 @@ import { EFFORTS, FLOW_MODES, FLOW_MODE_PT, MODELS, PLAYBOOKS, PROFILES, ROLES, 
 import { HOME, listRuns, modAlive, paths, readAgent, readConfig, readJson, readRun, submit, writeJsonAtomic } from '../bin/lib/store.mjs'
 import { cleanTask, isBusy, listSessions, openInTerminal, queueTask, readSession, taskFile } from '../bin/lib/sessions.mjs'
 import * as brain from '../bin/lib/brain.mjs'
+import { createApprovedAgents } from '../bin/lib/agents.mjs'
+import { resolveStepAgent, saveAgentDefault, teamFor } from '../bin/lib/team-flow.mjs'
+import { CHAT_PERSON, CHAT_AGENX } from '../core/run-core.ts'
+import { CANAL, agentsOf, answerAsk, chatFile, isWorking, mentions, participants, postChat, readChat } from '../bin/lib/chat.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
-const PORT = Number(process.env.ULTRON_PORT) || Number(readConfig().port) || 4477
+const PORT = Number(process.env.AGENX_PORT) || Number(readConfig().port) || 4477
 const IDLE_MS = 30 * 60_000
-const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/sprite.js': 'sprite.js', '/holo.js': 'holo.js', '/brain.js': 'brain.js', '/markdown.js': 'markdown.js', '/brain-holo.js': 'brain-holo.js' }
-/** Ultron's lines live in core/ for the mod too; the browser gets them with the types stripped. */
+const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/agenx.js': 'agenx.js', '/bots.js': 'bots.js', '/fonts/fonts.css': 'fonts/fonts.css', '/holo.js': 'holo.js', '/brain.js': 'brain.js', '/markdown.js': 'markdown.js', '/brain-holo.js': 'brain-holo.js', '/team.js': 'team.js', ...Object.fromEntries(['figtree', 'fredoka', 'jetbrains-mono'].flatMap(f => ['latin', 'latin-ext'].map(s => [`/fonts/${f}-${s}.woff2`, `fonts/${f}-${s}.woff2`]))) }
+/** agenX's lines live in core/ for the mod too; the browser gets them with the types stripped. */
 const QUOTES = (() => {
   try {
     return stripTypeScriptTypes(readFileSync(join(DIR, '..', 'core', 'quotes.ts'), 'utf8'))
@@ -23,7 +27,7 @@ const QUOTES = (() => {
     return `export const LINES = {}; export const LINE_MS = 8000; export const momentOf = () => 'none'; export const lineFor = () => ''; console.warn(${JSON.stringify(String(err))})`
   }
 })()
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2' }
 /** What the dashboard may send; the rest (step, agent-*, plan, finish) is the session's. */
 const ALLOWED = new Set(['approve', 'reject', 'pause', 'resume', 'cancel', 'set-profile', 'set-flow-mode', 'edit-step', 'add-step', 'remove-step', 'move-step'])
 const SESSION = /^[\w-]{1,80}$/
@@ -75,7 +79,7 @@ async function readBody(req) {
   }
 }
 
-/** A task from the dashboard: queued for the session's mod, which runs `/ultron <task>` there (the plan still waits for approval). */
+/** A task from the dashboard: queued for the session's mod, which runs `/agenx <task>` there (the plan still waits for approval). */
 async function postTask(req, res, sid) {
   const input = await readBody(req)
   if (!input) return json(res, 400, { error: 'JSON inválido' })
@@ -90,7 +94,7 @@ async function postTask(req, res, sid) {
   if (isBusy(card)) return json(res, 409, { error: 'esta sessão já tem um fluxo em andamento; termine ou cancele antes de iniciar outro' })
   const task = cleanTask(input.prompt)
   if (task.error) return json(res, 400, { error: task.error })
-  // Mode and profile go as the first words of `/ultron`, the way a person types them.
+  // Mode and profile go as the first words of `/agenx`, the way a person types them.
   const mode = input.flowMode == null || input.flowMode === 'auto' ? null : parseFlowMode(input.flowMode)
   if (input.flowMode != null && input.flowMode !== 'auto' && !mode) return json(res, 400, { error: 'modo inválido' })
   const profile = input.profile == null || input.profile === 'auto' ? null : input.profile
@@ -147,10 +151,73 @@ function meta() {
   return { models: MODELS, efforts: EFFORTS, profiles: PROFILES, flowModes: FLOW_MODES, flowModeLabels: FLOW_MODE_PT, playbooks: PLAYBOOKS, roles, tierWeight: TIER_WEIGHT }
 }
 
+/** The chat's last messages: the page shows these and asks for no more. */
+const CHAT_SHOWN = 500
+
 function snapshot(sid) {
   const run = readRun(sid)
   const agent = run?.agent ? readAgent(run.agent) : null
-  return { run, isAlive: modAlive(sid), agent: agent && { name: agent.name, repo: agent.repo } }
+  return {
+    run,
+    isAlive: modAlive(sid),
+    agent: agent && { name: agent.name, repo: agent.repo },
+    chat: run && run.revision > 0 ? readChat(sid).slice(-CHAT_SHOWN) : [],
+    participants: run ? participants(run) : [],
+  }
+}
+
+const mtimeOf = file => {
+  try {
+    return statSync(file).mtimeMs
+  } catch {
+    return 'none'
+  }
+}
+
+/** Tells the session the person wrote to the agenX (or to an agent that is not working); a warning when it could not. */
+async function tellAgenx(sid, text, thread) {
+  const sent = await submit(sid, { type: 'chat-note', text, ...(thread ? { thread } : {}) }, { by: 'dashboard', waitMs: 4000 })
+  if (!sent.ok) return `a mensagem ficou no chat, mas a sessão não foi avisada: ${sent.error}`
+  if (!modAlive(sid)) return 'a mensagem ficou no chat; a sessão está fechada, então o agenX só a vê quando voltar'
+  return undefined
+}
+
+/**
+ * The person writes in the run's chat. In the channel: to the agents they mention (`@Dev`), else to
+ * the agenX. In a DM (`thread`): to that agent, read at its next stop while it works; one that is
+ * not working is answered by the agenX, which the session is told. `answer` picks an option of an
+ * open question instead.
+ */
+async function postChatMessage(req, res, sid) {
+  let input
+  try {
+    input = JSON.parse(await body(req, 32_000))
+  } catch {
+    return json(res, 400, { error: 'JSON inválido' })
+  }
+  const run = readRun(sid)
+  if (!run || run.revision === 0) return json(res, 404, { error: 'run não encontrada' })
+  if (input?.answer) {
+    const r = answerAsk(sid, { ref: input.answer.id, key: input.answer.key, by: CHAT_PERSON })
+    if (r.error) return json(res, 400, r)
+    return json(res, 200, { ok: true, message: r.message })
+  }
+  const text = String(input?.text ?? '')
+  const thread = typeof input?.thread === 'string' && input.thread !== CANAL ? input.thread : CANAL
+  if (thread === CANAL) {
+    const to = mentions(run, text)
+    const r = postChat(sid, { from: CHAT_PERSON, to, text })
+    if (r.error) return json(res, 400, r)
+    const warning = to.includes(CHAT_AGENX) ? await tellAgenx(sid, r.message.text) : undefined
+    return json(res, 200, { ok: true, message: r.message, warning })
+  }
+  if (thread !== CHAT_AGENX && !agentsOf(run).includes(thread)) return json(res, 400, { error: `${thread} não é um agente desta run` })
+  const r = postChat(sid, { from: CHAT_PERSON, to: [thread], text, thread })
+  if (r.error) return json(res, 400, r)
+  // A working agent reads its DM at its next stop; else the agenX answers for it.
+  const relayed = thread === CHAT_AGENX || !isWorking(run, thread)
+  const warning = relayed ? await tellAgenx(sid, r.message.text, thread) : undefined
+  return json(res, 200, { ok: true, message: r.message, relayed: relayed && thread !== CHAT_AGENX, warning })
 }
 
 function stream(req, res, sid) {
@@ -159,7 +226,7 @@ function stream(req, res, sid) {
   const send = () => {
     let stamp = ''
     try {
-      stamp = `${statSync(paths(sid).run).mtimeMs}:${modAlive(sid)}`
+      stamp = `${statSync(paths(sid).run).mtimeMs}:${modAlive(sid)}:${mtimeOf(chatFile(sid))}`
     } catch {
       stamp = `none:${modAlive(sid)}`
     }
@@ -229,7 +296,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': TYPES['.js'], 'cache-control': 'no-store' })
       return res.end(QUOTES)
     }
-    if (req.method === 'GET' && path === '/api/health') return json(res, 200, { app: 'ultron', pid: process.pid, port: PORT })
+    if (req.method === 'GET' && path === '/api/health') return json(res, 200, { app: 'agenx', pid: process.pid, port: PORT })
     if (req.method === 'GET' && path === '/api/meta') return json(res, 200, meta())
     if (req.method === 'GET' && path === '/api/runs') return json(res, 200, { runs: listRuns() })
     if (req.method === 'GET' && path === '/api/sessions') return json(res, 200, { sessions: currentSessions() })
@@ -242,12 +309,17 @@ const server = createServer(async (req, res) => {
       if (!isTrusted(req)) return json(res, 403, { error: 'origem não permitida' })
       return ms[2] === 'task' ? postTask(req, res, sid) : postOpen(res, sid)
     }
-    const m = path.match(/^\/api\/runs\/([^/]+)(\/stream|\/commands)?$/)
+    const m = path.match(/^\/api\/runs\/([^/]+)(\/stream|\/commands|\/chat|\/team)?$/)
     if (m) {
       const sid = decodeURIComponent(m[1])
       if (!SESSION.test(sid)) return json(res, 400, { error: 'sessão inválida' })
       if (req.method === 'GET' && !m[2]) return json(res, 200, snapshot(sid))
       if (req.method === 'GET' && m[2] === '/stream') return stream(req, res, sid)
+      if (req.method === 'GET' && m[2] === '/team') return json(res, 200, teamFor(sid, readRun(sid)))
+      if (req.method === 'POST' && m[2] === '/chat') {
+        if (!isTrusted(req)) return json(res, 403, { error: 'origem não permitida' })
+        return postChatMessage(req, res, sid)
+      }
       if (req.method === 'POST' && m[2] === '/commands') {
         if (!isTrusted(req)) return json(res, 403, { error: 'origem não permitida' })
         let cmd
@@ -256,10 +328,37 @@ const server = createServer(async (req, res) => {
         } catch {
           return json(res, 400, { error: 'JSON inválido' })
         }
-        if (!cmd || !ALLOWED.has(cmd.type)) return json(res, 400, { error: `comando não permitido: ${cmd?.type}` })
-        if (!readRun(sid)) return json(res, 404, { error: 'run não encontrada' })
+        if (!cmd || !(ALLOWED.has(cmd.type) || cmd.type === 'save-agent-default')) return json(res, 400, { error: `comando não permitido: ${cmd?.type}` })
+        const current = readRun(sid)
+        if (!current) return json(res, 404, { error: 'run não encontrada' })
         const { id: _id, by: _by, at: _at, ...clean } = cmd
+        // A model/effort saved as the agent's default: its note changes here, then the run follows.
+        if (clean.type === 'save-agent-default') {
+          const saved = saveAgentDefault(current, String(clean.stepId ?? ''))
+          if (saved.error) return json(res, 409, { error: saved.error })
+          const r = await submit(sid, saved.command, { by: 'dashboard', waitMs: 4000 })
+          return json(res, r.ok ? 200 : 409, { ok: r.ok, error: r.error, run: r.run, text: saved.text, isAlive: modAlive(sid) })
+        }
+        // The agent a step is given by name: the brain's note (or the plan's proposal) becomes the step's agent.
+        const named = clean.type === 'edit-step' ? clean.patch?.agentName : clean.type === 'add-step' ? clean.step?.agentName : undefined
+        if (named !== undefined) {
+          const found = resolveStepAgent(sid, current, named)
+          if (found.error) return json(res, 409, { error: found.error })
+          if (clean.type === 'edit-step') {
+            const { agentName: _n, ...patch } = clean.patch
+            clean.patch = { ...patch, agent: found.agent, role: found.role }
+          } else {
+            const { agentName: _n, ...step } = clean.step
+            clean.step = { ...step, agent: found.agent, role: found.role, mode: 'agent' }
+          }
+        }
         const r = await submit(sid, clean, { by: 'dashboard', waitMs: 4000 })
+        // An approval writes the agents the plan proposed, as the CLI does on `approve`.
+        if (r.ok && clean.type === 'approve') {
+          try {
+            createApprovedAgents(r.run)
+          } catch {}
+        }
         return json(res, r.ok ? 200 : 409, { ok: r.ok, error: r.error, run: r.run, isAlive: modAlive(sid) })
       }
     }
@@ -270,7 +369,7 @@ const server = createServer(async (req, res) => {
 })
 
 server.on('error', err => {
-  console.error(`ultron dashboard: ${err.message}`)
+  console.error(`agenx dashboard: ${err.message}`)
   process.exit(1)
 })
 
@@ -278,7 +377,7 @@ server.listen(PORT, '127.0.0.1', () => {
   try {
     writeJsonAtomic(join(HOME, 'server.json'), { pid: process.pid, port: PORT, startedAt: Date.now() })
   } catch {}
-  console.log(`ultron dashboard em http://127.0.0.1:${PORT}`)
+  console.log(`agenx dashboard em http://127.0.0.1:${PORT}`)
 })
 
 // A browser may try `localhost` on IPv6 first: answer on ::1 too, where the machine has it.

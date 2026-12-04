@@ -1,4 +1,4 @@
-# Roteamento do Ultron
+# Roteamento do agenX
 
 Como sair da tarefa para o plano. A tabela papel → agentType/modelo/effort vem de `<CLI> roles` (modelo pelo perfil, effort por modo); aqui ficam os sinais, o modo, os playbooks e o formato do plano.
 
@@ -56,8 +56,9 @@ Escolha o primeiro que encaixa; `review` tem precedência sobre todos (revisar u
 
 - **Builder**: `builder-simple` para mudança mecânica (renomear, ajustar config, CRUD seguindo um padrão que já existe); `builder` para o caso comum; `builder-complex` quando cruza camadas ou exige decisão de design no caminho.
 - **Checker**: `checker-critical` quando o playbook ou o risco pede (dados, auth, segurança); senão `checker`.
-- **Inline** (o próprio Ultron, no modelo da sessão): síntese final, integração entre etapas, decisões que precisam do contexto da conversa. Etapa inline não lança subagente.
+- **Inline** (o próprio agenX, no modelo da sessão): síntese final, integração entre etapas, decisões que precisam do contexto da conversa. Etapa inline não lança subagente.
 - Prefira **menos etapas**: cada subagente começa sem contexto e paga para se orientar. Não divida o que um único builder faz bem.
+- **Toda etapa de subagente é um agente do time** (`agentName`): um do cérebro (`<CLI> agents`) ou um novo, proposto em `newAgents`. O papel da tabela vem do agente; ele guia a escolha do agente e as faixas de um agente novo. Só as etapas `inline` (o agenX) ficam sem agente.
 - Perfil: o que o usuário pediu, senão `DEFAULT_PROFILE`. `economia` desce um tier de modelo, `qualidade` sobe um; o effort fica com o modo.
 
 ## Formato do plano (`plan --file`)
@@ -79,3 +80,30 @@ Escolha o primeiro que encaixa; `review` tem precedência sobre todos (revisar u
 ```
 
 `flowMode`: `rapido` | `padrao` | `pensativo` (sem ele, o modo fixado no `config.json`, ou `padrao`). Campos opcionais por etapa: `model`, `effort`, `agentType`, `mode` (`agent` | `inline`, que é outra coisa: quem executa a etapa). Sem eles, vale o padrão do papel no perfil e no modo. `id`: minúsculas, dígitos e hífen. Uma etapa só pode depender de etapas de ondas anteriores; etapas da mesma onda rodam em paralelo.
+
+### Com agentes do cérebro
+
+```json
+{
+  "goal": "Adicionar endpoint /health com testes",
+  "playbook": "scout-then-build",
+  "complexity": 4,
+  "newAgents": [
+    {
+      "name": "Auditor de segurança",
+      "scope": "global",
+      "role": "checker-critical",
+      "description": "Audita mudanças em auth, dados e entradas externas; aponta a falha com arquivo:linha e como explorar.",
+      "instructions": "Você audita a segurança do diff da etapa... (o papel, como trabalha, o que nunca faz, o que entrega)",
+      "bands": { "simples": "sonnet/high", "media": "opus/high", "complexa": "opus/xhigh" }
+    }
+  ],
+  "steps": [
+    { "id": "build", "title": "Implementar /health e testes", "agentName": "Dev", "wave": 1 },
+    { "id": "sec", "title": "Auditar o endpoint", "agentName": "Auditor de segurança", "wave": 2, "dependsOn": ["build"] }
+  ]
+}
+```
+
+- `agentName`: obrigatório em toda etapa que não é `inline`; um agente do time (`<CLI> agents`) ou um dos `newAgents`. O agente substitui o papel: sem `role` na etapa, vale o papel dele, e o modelo e o effort saem da faixa dele para a `complexity` (0–3 `simples`, 4–6 `media`, 7–10 `complexa`), deslocados pelo perfil e pelo modo. `model`/`effort` na etapa só com um motivo, que vai no `title` ou no `rationale`.
+- `newAgents`: até 10; `name` com letras, dígitos, espaço, ponto e hífen (até 40, nunca `agenX` nem `Você`); `scope` `repo` (vai para `<repo>/Agentes/`) ou `global` (vai para `Agentes/` na raiz); `role` é um dos papéis da tabela; `bands` em `modelo/effort`. Um nome que já existe no cérebro é recusado: use o agente que existe.

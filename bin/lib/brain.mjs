@@ -1,4 +1,4 @@
-// The brain: a vault of markdown notes (Obsidian-compatible) the Ultron reads and writes, one folder per
+// The brain: a vault of markdown notes (Obsidian-compatible) the agenX reads and writes, one folder per
 // repo plus notes that serve every repo at the root. Shared by the CLI and the dashboard.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
@@ -9,7 +9,7 @@ import { HOME, frontmatter } from './store.mjs'
 
 export const BRAIN_DIR = join(HOME, 'cerebro')
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
-const SEED = join(ROOT, 'skills', 'ultron', 'references', 'cerebro')
+const SEED = join(ROOT, 'skills', 'agenx', 'references', 'cerebro')
 export const TRASH = '.trash'
 const MAX_NOTE = 1_000_000
 const INDEX = 'Cérebro'
@@ -69,7 +69,7 @@ function fill(text, vars) {
 /** Creates the vault's root (rules, index, templates, root folders) where it is missing; never overwrites. */
 export function ensureBrain() {
   mkdirSync(BRAIN_DIR, { recursive: true })
-  for (const dir of ['Conceitos', 'Insights', 'Templates']) mkdirSync(join(BRAIN_DIR, dir), { recursive: true })
+  for (const dir of ['Conceitos', 'Insights', 'Templates', 'Agentes']) mkdirSync(join(BRAIN_DIR, dir), { recursive: true })
   const vars = { date: today() }
   for (const name of ['Regras do cérebro.md', `${INDEX}.md`]) {
     const to = join(BRAIN_DIR, name)
@@ -161,19 +161,41 @@ export function ensureAgentRepos() {
 
 /** Adds `- [[name]]` at the end of the "Repositórios" list in the index, once, kept in order. */
 function linkFromIndex(name) {
-  const file = join(BRAIN_DIR, `${INDEX}.md`)
+  linkInSection(`${INDEX}.md`, 'Repositórios', `[[${name}]]`)
+}
+
+/** Adds `- <link>` to a section's list in a note (the section is created at the end if missing), once, kept in order. */
+export function linkInSection(rel, heading, link) {
+  const file = join(BRAIN_DIR, ...rel.split('/'))
   const text = read(file)
-  if (!text || text.includes(`[[${name}]]`)) return
+  const target = link.replace(/\|.*\]\]$/, ']]')
+  if (!text || text.includes(link) || text.includes(target)) return
   const lines = text.replace(/\r\n/g, '\n').split('\n')
-  const head = lines.findIndex(l => /^## Repositórios\s*$/.test(l))
-  if (head < 0) return writeFileSync(file, `${text.trimEnd()}\n\n## Repositórios\n\n- [[${name}]]\n`)
+  const head = lines.findIndex(l => new RegExp(`^## ${heading}\\s*$`).test(l))
+  if (head < 0) return writeFileSync(file, `${text.trimEnd()}\n\n## ${heading}\n\n- ${link}\n`)
   let end = lines.findIndex((l, i) => i > head && /^## /.test(l))
   if (end < 0) end = lines.length
   const items = lines.slice(head + 1, end).filter(l => l.trim())
-  items.push(`- [[${name}]]`)
+  items.push(`- ${link}`)
   items.sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }))
   const rest = lines.slice(end)
   writeFileSync(file, [...lines.slice(0, head + 1), '', ...items, '', ...rest].join('\n').replace(/\n{3,}/g, '\n\n'))
+}
+
+/** Rewrites links written by path (`[[folder/Old note]]`, with or without `#…`/`|…`) to a new path, in the whole vault. */
+export function relinkPath(oldPath, newPath) {
+  const esc = oldPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`(!?\\[\\[)${esc}(?=[\\]|#])`, 'gi')
+  let count = 0
+  for (const p of allNotes()) {
+    const file = join(BRAIN_DIR, p)
+    const text = read(file)
+    if (!re.test(text)) continue
+    re.lastIndex = 0
+    writeFileSync(file, text.replace(re, `$1${newPath}`))
+    count++
+  }
+  return count
 }
 
 // ---------------------------------------------------------------- listing
@@ -270,7 +292,7 @@ export function writeNote(rel, text, baseMtime) {
   if (typeof text !== 'string') return { error: 'texto inválido' }
   if (Buffer.byteLength(text) > MAX_NOTE) return { error: 'nota grande demais' }
   if (existsSync(p.abs) && baseMtime != null && Math.abs(statSync(p.abs).mtimeMs - Number(baseMtime)) > 1) {
-    return { error: 'a nota mudou desde que você abriu (o Ultron pode ter escrito nela); recarregue antes de salvar', conflict: true }
+    return { error: 'a nota mudou desde que você abriu (o agenX pode ter escrito nela); recarregue antes de salvar', conflict: true }
   }
   mkdirSync(dirname(p.abs), { recursive: true })
   const tmp = `${p.abs}.${process.pid}.tmp`
@@ -291,7 +313,7 @@ export function templates() {
 /** The hub a new note in `folder` links to: the repo's hub, or the index at the root. */
 function hubFor(rel) {
   const top = rel.includes('/') ? rel.slice(0, rel.indexOf('/')) : ''
-  if (!top || ['Conceitos', 'Insights', 'Templates'].includes(top)) return { hub: INDEX, repo: '' }
+  if (!top || ['Conceitos', 'Insights', 'Templates', 'Agentes'].includes(top)) return { hub: INDEX, repo: '' }
   const hub = repoHub(top)
   const fm = hub ? safeFrontmatter(join(BRAIN_DIR, hub)) : {}
   return { hub: hub ? noteName(hub) : INDEX, repo: fm.repo || top }
@@ -376,7 +398,7 @@ const terms = q => [...new Set(fold(q).split(/[^\p{L}\p{N}_.-]+/u).filter(w => w
 
 /**
  * The notes that best match the query, best first, each with its strongest lines. `scope` is a repo
- * folder (that folder plus the root) or `all`. Kept short on purpose: the Ultron reads only what came.
+ * folder (that folder plus the root) or `all`. Kept short on purpose: the agenX reads only what came.
  */
 export function search(query, { scope = 'all', limit = 8 } = {}) {
   const words = terms(query)

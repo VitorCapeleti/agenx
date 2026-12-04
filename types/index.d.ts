@@ -15,6 +15,16 @@ export type StepMode = 'agent' | 'inline'
 
 export type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number }
 
+/** A model and effort pair, as an agent's note writes it: `sonnet/high`. */
+export type Tier = { model: Model; effort: Effort }
+
+/**
+ * The brain agent a step runs as. `base` is the agent's band for the run's complexity, before the
+ * profile and the mode shift it; `native` is the agent type to call when the session already knew
+ * the native file at its start (else the step runs as general-purpose and reads the note).
+ */
+export type StepAgent = { name: string; file: string; base: Tier; native?: string }
+
 export type Step = {
   id: string
   title: string
@@ -26,6 +36,8 @@ export type Step = {
   wave: number
   dependsOn: string[]
   status: StepStatus
+  /** The brain agent this step runs as; without it, the role decides model and effort. */
+  agent?: StepAgent
   note?: string
   /** True once a person changed model or effort by hand: a profile or mode change leaves it alone. */
   isPinned?: boolean
@@ -34,6 +46,10 @@ export type Step = {
   startedAt?: number
   endedAt?: number
   usage?: Usage
+  /** What the step's agent is doing now (`lendo src/app.ts`), from its last tool call; cleared when it ends. */
+  activity?: { text: string; at: number }
+  /** Every action the step's agent took (its tool calls, one line each), oldest first: its DM shows them as its thoughts. */
+  log?: { text: string; at: number }[]
 }
 
 export type RunEvent = { at: number; by: string; text: string }
@@ -63,6 +79,8 @@ export type Run = {
   summary?: string
   /** The repo (`owner/repo`) whose reviewer agent goes before each agent step's prompt. */
   agent?: string | null
+  /** Agents the plan proposes; their notes are written in the brain only once the plan is approved. */
+  newAgents?: NewAgent[]
   steps: Step[]
   events: RunEvent[]
   /** Lines of inbox.jsonl applied so far. */
@@ -83,6 +101,27 @@ export type PlanStepInput = {
   effort?: Effort
   wave?: number
   dependsOn?: string[]
+  /** Filled by the CLI from the brain agent the step names (`agentName` in the plan file). */
+  agent?: StepAgent
+}
+
+/** Complexity bands an agent's note keeps: the run's 0–10 score picks one. */
+export type Band = 'simples' | 'media' | 'complexa'
+
+/** An agent the agenX proposes in a plan, written to the brain after the approval. */
+export type NewAgent = {
+  name: string
+  /** `repo`: cerebro/<repo>/Agentes/; `global`: cerebro/Agentes/, for every repo. */
+  scope: 'repo' | 'global'
+  /** The role it takes the place of (scout, builder, checker…). */
+  role: string
+  description: string
+  /** What the agent is and how it works: the note's `## Papel`. */
+  instructions: string
+  bands: Record<Band, Tier>
+  /** Filled by the CLI: where the note goes. */
+  file?: string
+  repo?: string
 }
 
 export type PlanInput = {
@@ -92,12 +131,33 @@ export type PlanInput = {
   flowMode?: FlowMode
   rationale?: string
   complexity?: number
-  /** `owner/repo`: carry that repo's agent file (~/.claude/ultron/agents/owner__repo.md) into each agent step. */
+  /** `owner/repo`: carry that repo's agent file (~/.claude/agenx/agents/owner__repo.md) into each agent step. */
   agent?: string | null
+  newAgents?: NewAgent[]
   steps: PlanStepInput[]
 }
 
-export type StepPatch = Partial<Pick<Step, 'title' | 'role' | 'mode' | 'agentType' | 'model' | 'effort' | 'wave' | 'dependsOn'>>
+/** One option of a question in the chat: `A`, `B`… and its text. */
+export type ChatOption = { key: string; text: string }
+
+/**
+ * One line of a run's chat.jsonl. `to` empty: everyone in the run. `thread`: missing or `canal` is
+ * the run's channel; an agent's name (or `agenX`) is the person's direct conversation with it.
+ * `ask`: a question with options its author waits on until `deadline`, then takes `default`.
+ * `answer`: the reply to the question `ref`.
+ */
+export type ChatMessage = {
+  id: string
+  at: number
+  from: string
+  to: string[]
+  text: string
+  thread?: string
+  ask?: { options: ChatOption[]; default: string; deadline: number }
+  answer?: { ref: string; key: string }
+}
+
+export type StepPatch = Partial<Pick<Step, 'title' | 'role' | 'mode' | 'agentType' | 'model' | 'effort' | 'wave' | 'dependsOn' | 'agent'>>
 
 /** One line of inbox.jsonl, or a change the mod raises itself. */
 export type Command = { id?: string; at?: number; by?: string } & (
@@ -116,11 +176,17 @@ export type Command = { id?: string; at?: number; by?: string } & (
   | { type: 'step'; stepId: string; status: StepStatus; note?: string }
   | { type: 'agent-start'; stepId: string; toolUseId: string }
   | { type: 'repo-agent'; stepId: string; repo: string; isNew: boolean }
-  /** The Ultron used its brain: a line in the journey's log, with the note. */
+  /** The agenX used its brain: a line in the journey's log, with the note. */
   | { type: 'brain'; action: 'buscou' | 'leu' | 'escreveu'; note: string }
+  /** The person wrote to the agenX in the run's chat (on the dashboard): the session is told. */
+  | { type: 'chat-note'; text: string; thread?: string }
+  /** What a step's agent is doing, from its tool calls (the mod raises it). */
+  | { type: 'agent-activity'; agentId: string; text: string }
   | { type: 'agent-bind'; toolUseId: string; agentId: string }
   | { type: 'agent-end'; agentId: string; isOk: boolean; usage?: Usage }
   | { type: 'finish'; status?: 'done' | 'failed'; summary?: string }
+  /** An agent's default for a band changed (saved from the dashboard): its steps and its proposal follow. */
+  | { type: 'agent-base'; name: string; band: Band; base: Tier }
 )
 
 export type Applied = { ok: boolean; error?: string; notify?: string }
@@ -132,12 +198,12 @@ export type Applied = { ok: boolean; error?: string; notify?: string }
  */
 export type ApplyContext = { heardAt?: number | null }
 
-/** The repo a session runs in and the Marvel AI it goes by while open. */
+/** The repo a session runs in and the gem it goes by while open. */
 export type Identity = { name: string; color: string; repo: string }
 
 declare module 'claude-code' {
   interface PluginState {
-    ultron: {
+    agenx: {
       isActive: boolean
       run: Shaped<Run | null>
       frame: number
@@ -146,7 +212,7 @@ declare module 'claude-code' {
       sessionId: string
       /** The id of the last task from the dashboard this session started. */
       lastTaskId: string
-      /** This session's repo and its Marvel AI (empty name until the dashboard names it); null outside a repo. */
+      /** This session's repo and its gem (empty name until the dashboard names it); null outside a repo. */
       identity: Shaped<Identity | null>
     }
   }

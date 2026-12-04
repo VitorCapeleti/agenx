@@ -9,16 +9,26 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const HOME = mkdtempSync(join(tmpdir(), 'ultron-test-'))
+const HOME = mkdtempSync(join(tmpdir(), 'agenx-test-'))
 const PORT = 45000 + Math.floor(Math.random() * 1000)
 const BASE = `http://127.0.0.1:${PORT}`
 const SID = 'sess-test'
-const env = { ...process.env, ULTRON_HOME: HOME, ULTRON_PORT: String(PORT) }
+const env = { ...process.env, AGENX_HOME: HOME, AGENX_PORT: String(PORT) }
 
-const cli = (...args) => execFileSync(process.execPath, [join(ROOT, 'bin', 'ultron.mjs'), ...args, '--session', SID], { env, encoding: 'utf8', stdio: 'pipe' })
+const cli = (...args) => execFileSync(process.execPath, [join(ROOT, 'bin', 'agenx.mjs'), ...args, '--session', SID], { env, cwd: HOME, encoding: 'utf8', stdio: 'pipe' })
+
+/** Every subagent step is a team agent: the test brain has two, banded like the scout and builder roles. */
+function seedTeam() {
+  const dir = join(HOME, 'cerebro', 'Agentes')
+  mkdirSync(dir, { recursive: true })
+  const note = (name, role, tier) => ['---', 'tipo: agente', `nome: ${name}`, 'escopo: global', `papel: ${role}`, `descricao: ${name} de teste`, `simples: ${tier}`, `media: ${tier}`, `complexa: ${tier}`, '---', '', `# ${name}`, ''].join('\n')
+  writeFileSync(join(dir, 'Scout.md'), note('Scout', 'scout', 'haiku/low'))
+  writeFileSync(join(dir, 'Dev.md'), note('Dev', 'builder', 'sonnet/medium'))
+}
 
 let server
 before(async () => {
+  seedTeam()
   server = spawn(process.execPath, [join(ROOT, 'dashboard', 'server.mjs')], { env, stdio: 'ignore' })
   for (let i = 0; i < 50; i++) {
     try {
@@ -46,11 +56,11 @@ test('the CLI writes a plan the dashboard then serves', async () => {
     goal: 'Teste',
     playbook: 'scout-then-build',
     steps: [
-      { id: 'map', title: 'Mapear', role: 'scout', wave: 1 },
-      { id: 'build', title: 'Fazer', role: 'builder', wave: 2, dependsOn: ['map'] },
+      { id: 'map', title: 'Mapear', role: 'scout', agentName: 'Scout', wave: 1 },
+      { id: 'build', title: 'Fazer', role: 'builder', agentName: 'Dev', wave: 2, dependsOn: ['map'] },
     ],
   })
-  const out = execFileSync(process.execPath, [join(ROOT, 'bin', 'ultron.mjs'), 'plan', '--session', SID], { env, input: plan, encoding: 'utf8' })
+  const out = execFileSync(process.execPath, [join(ROOT, 'bin', 'agenx.mjs'), 'plan', '--session', SID], { env, cwd: HOME, input: plan, encoding: 'utf8' })
   assert.match(out, /aguardando aprovação/)
   const r = await (await fetch(`${BASE}/api/runs/${SID}`)).json()
   assert.equal(r.run.steps.length, 2)
@@ -111,8 +121,8 @@ test('the stream sends the run as it stands', async () => {
 })
 
 test('a plan over the finished run starts with every step pending', () => {
-  const plan = JSON.stringify({ goal: 'De novo', playbook: 'direct', steps: [{ id: 'map', title: 'Mapear', role: 'scout', wave: 1 }, { id: 'build', title: 'Fazer', role: 'builder', wave: 2 }] })
-  execFileSync(process.execPath, [join(ROOT, 'bin', 'ultron.mjs'), 'plan', '--session', SID], { env, input: plan, encoding: 'utf8' })
+  const plan = JSON.stringify({ goal: 'De novo', playbook: 'direct', steps: [{ id: 'map', title: 'Mapear', role: 'scout', agentName: 'Scout', wave: 1 }, { id: 'build', title: 'Fazer', role: 'builder', agentName: 'Dev', wave: 2 }] })
+  execFileSync(process.execPath, [join(ROOT, 'bin', 'agenx.mjs'), 'plan', '--session', SID], { env, cwd: HOME, input: plan, encoding: 'utf8' })
   const run = JSON.parse(readFileSync(join(HOME, 'runs', SID, 'run.json'), 'utf8'))
   assert.equal(run.status, 'awaiting_approval')
   assert.deepEqual(run.steps.map(s => [s.id, s.status, s.note]), [['map', 'pending', undefined], ['build', 'pending', undefined]])
@@ -120,9 +130,10 @@ test('a plan over the finished run starts with every step pending', () => {
 
 test('agent and agents: path in the brain, state, --init from the template, never over a file', () => {
   const agents = join(HOME, 'agents')
-  assert.match(cli('agents'), /nenhum agente/)
+  // Only the test team (every repo's agents) before any repo agent exists.
+  assert.doesNotMatch(cli('agents'), /meu-app/)
   assert.throws(() => cli('agent', 'sem-barra'), /agent <owner\/repo>/)
-  const file = join(HOME, 'cerebro', 'meu-app', 'Agente revisor.md')
+  const file = join(HOME, 'cerebro', 'meu-app', 'Agentes', 'Revisor QA.md')
   const look = cli('agent', 'acme/meu-app')
   assert.match(look, new RegExp(`AGENT_FILE: ${file.replace(/[\\.]/g, '\\$&')}`))
   assert.match(look, /AGENT_STATE: novo/)
@@ -146,17 +157,17 @@ test('agent and agents: path in the brain, state, --init from the template, neve
 
 test('status and the dashboard name the run’s repo agent', async () => {
   const sid = 'sess-agent'
-  const plan = JSON.stringify({ goal: 'Revisar', playbook: 'audit', agent: 'acme/meu-app', steps: [{ id: 'ctx', title: 'Contexto', role: 'scout', wave: 1 }] })
-  const run = args => execFileSync(process.execPath, [join(ROOT, 'bin', 'ultron.mjs'), ...args, '--session', sid], { env, input: plan, encoding: 'utf8' })
+  const plan = JSON.stringify({ goal: 'Revisar', playbook: 'audit', agent: 'acme/meu-app', steps: [{ id: 'ctx', title: 'Contexto', role: 'scout', agentName: 'Scout', wave: 1 }] })
+  const run = args => execFileSync(process.execPath, [join(ROOT, 'bin', 'agenx.mjs'), ...args, '--session', sid], { env, cwd: HOME, input: plan, encoding: 'utf8' })
   assert.match(run(['plan']), /Agente: revisor-ma \(acme\/meu-app\)/)
   assert.match(run(['status']), /Agente: revisor-ma \(acme\/meu-app\)/)
   assert.equal(JSON.parse(readFileSync(join(HOME, 'runs', sid, 'run.json'), 'utf8')).agent, 'acme/meu-app')
   const snap = await (await fetch(`${BASE}/api/runs/${sid}`)).json()
   assert.deepEqual(snap.agent, { name: 'revisor-ma', repo: 'acme/meu-app' })
-  const bad = JSON.stringify({ goal: 'x', playbook: 'audit', agent: 'meu-app', steps: [{ id: 'a', title: 'A', role: 'scout' }] })
-  assert.throws(() => execFileSync(process.execPath, [join(ROOT, 'bin', 'ultron.mjs'), 'plan', '--session', sid], { env, input: bad, encoding: 'utf8', stdio: 'pipe' }), /agent "meu-app" inválido/)
+  const bad = JSON.stringify({ goal: 'x', playbook: 'audit', agent: 'meu-app', steps: [{ id: 'a', title: 'A', role: 'scout', agentName: 'Scout' }] })
+  assert.throws(() => execFileSync(process.execPath, [join(ROOT, 'bin', 'agenx.mjs'), 'plan', '--session', sid], { env, cwd: HOME, input: bad, encoding: 'utf8', stdio: 'pipe' }), /agent "meu-app" inválido/)
 })
 
 test('the page and its files are served', async () => {
-  for (const path of ['/', '/app.js', '/styles.css', '/sprite.js', '/holo.js', '/quotes.js', '/brain.js', '/markdown.js', '/brain-holo.js']) assert.equal((await fetch(`${BASE}${path}`)).status, 200, path)
+  for (const path of ['/', '/app.js', '/styles.css', '/agenx.js', '/bots.js', '/fonts/fonts.css', '/fonts/fredoka-latin.woff2', '/holo.js', '/quotes.js', '/brain.js', '/markdown.js', '/brain-holo.js', '/team.js']) assert.equal((await fetch(`${BASE}${path}`)).status, 200, path)
 })

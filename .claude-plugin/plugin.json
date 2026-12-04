@@ -1,11 +1,11 @@
 {
-  "name": "ultron",
-  "version": "1.3.0",
-  "description": "Orquestrador /ultron: escolhe modelo e effort por etapa, pede aprovação e mostra a jornada num painel lateral e num dashboard local",
+  "name": "agenx",
+  "version": "2.0.0",
+  "description": "Orquestrador /agenx: escolhe modelo e effort por etapa, pede aprovação e mostra a jornada num painel lateral e num dashboard local",
   "author": { "name": "VitorCapeleti", "url": "https://github.com/VitorCapeleti" },
-  "homepage": "https://github.com/VitorCapeleti/ultron-orchestrator",
-  "repository": "https://github.com/VitorCapeleti/ultron-orchestrator",
+  "homepage": "https://github.com/VitorCapeleti/agenx",
+  "repository": "https://github.com/VitorCapeleti/agenx",
   "license": "MIT",
-  "keywords": ["orchestration", "subagents", "model-routing", "effort", "dashboard", "code-review"],
+  "keywords": ["orchestration", "subagents", "agents", "model-routing", "effort", "dashboard", "code-review"],
   "types": "./types/index.d.ts"
 }

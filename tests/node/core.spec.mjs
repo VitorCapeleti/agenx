@@ -17,7 +17,7 @@ const PLAN = {
 
 const planned = () => {
   const run = newRun('s', 1)
-  assert.equal(apply(run, { type: 'plan', plan: PLAN, by: 'ultron' }, 2).ok, true)
+  assert.equal(apply(run, { type: 'plan', plan: PLAN, by: 'agenx' }, 2).ok, true)
   return run
 }
 

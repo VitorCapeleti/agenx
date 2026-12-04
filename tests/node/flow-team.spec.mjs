@@ -1,0 +1,205 @@
+// node --test tests/node — every step is a team agent: picking it and its model/effort in the Fluxo tab,
+// saving that as the agent's default, its actions as thoughts, and the handoff in the channel.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { apply, chatReaches, chatReminder, newRun, nextAgentsOf, nextOfStep, parseChat, shiftTier, teamBlock, unshiftTier, validatePlan } from '../../core/run-core.ts'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const HOME = mkdtempSync(join(tmpdir(), 'agenx-flow-team-'))
+const PORT = 47000 + Math.floor(Math.random() * 1000)
+const BASE = `http://127.0.0.1:${PORT}`
+const env = { ...process.env, AGENX_HOME: HOME, AGENX_PORT: String(PORT), AGENX_NATIVE_DIR: join(HOME, 'native'), AGENX_CLI: '' }
+const AGENTS = join(HOME, 'cerebro', 'Agentes')
+
+const cli = (sid, args, input) => execFileSync(process.execPath, [join(ROOT, 'bin', 'agenx.mjs'), ...args, '--session', sid], { env, cwd: HOME, encoding: 'utf8', stdio: 'pipe', input })
+const fails = (sid, args, input) => {
+  try {
+    cli(sid, args, input)
+  } catch (err) {
+    return String(err.stderr)
+  }
+  throw new Error(`expected ${args.join(' ')} to fail`)
+}
+const note = (name, role, tier) =>
+  ['---', 'tipo: agente', `nome: ${name}`, 'escopo: global', `papel: ${role}`, `descricao: ${name} de teste`, `simples: ${tier}`, `media: ${tier}`, `complexa: ${tier}`, 'atualizado: 2026-01-01', '---', '', `# ${name}`, '', '## Faixas', '', '| complexidade da tarefa | modelo/effort |', '|---|---|', `| simples (0–3) | ${tier} |`, `| média (4–6) | ${tier} |`, `| complexa (7–10) | ${tier} |`, ''].join('\n')
+
+let server
+before(async () => {
+  mkdirSync(AGENTS, { recursive: true })
+  writeFileSync(join(AGENTS, 'Dev.md'), note('Dev', 'builder', 'sonnet/medium'))
+  writeFileSync(join(AGENTS, 'QA.md'), note('QA', 'checker', 'sonnet/high'))
+  server = spawn(process.execPath, [join(ROOT, 'dashboard', 'server.mjs')], { env, stdio: 'ignore' })
+  for (let i = 0; i < 50; i++) {
+    try {
+      if ((await fetch(`${BASE}/api/health`)).ok) return
+    } catch {}
+    await new Promise(r => setTimeout(r, 100))
+  }
+  throw new Error('server did not start')
+})
+
+after(() => {
+  server?.kill()
+  rmSync(HOME, { recursive: true, force: true })
+})
+
+const post = (sid, body) => fetch(`${BASE}/api/runs/${sid}/commands`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE }, body: JSON.stringify(body) }).then(r => r.json())
+
+// ---------------------------------------------------------------- the core
+
+test('a saved default is the base that gives back the chosen tier under the run’s profile and mode', () => {
+  for (const profile of ['economia', 'equilibrado', 'qualidade']) {
+    for (const mode of ['padrao', 'pensativo']) {
+      // Economia never reaches opus, so its tiers stop at sonnet.
+      const tiers = profile === 'economia' ? [{ model: 'sonnet', effort: 'high' }, { model: 'haiku', effort: 'medium' }] : [{ model: 'sonnet', effort: 'high' }, { model: 'opus', effort: 'medium' }]
+      for (const tier of tiers) {
+        assert.deepEqual(shiftTier(unshiftTier(tier, profile, mode), profile, mode), tier, `${profile}/${mode} ${tier.model}/${tier.effort}`)
+      }
+    }
+  }
+  assert.deepEqual(unshiftTier({ model: 'sonnet', effort: 'medium' }, 'equilibrado', 'rapido'), { model: 'sonnet', effort: 'high' })
+})
+
+const agent = (name, tier = 'sonnet/medium') => ({ name, file: `C:/b/${name}.md`, base: { model: tier.split('/')[0], effort: tier.split('/')[1] } })
+
+function planned(steps, extra = {}) {
+  const run = newRun('s', 1)
+  const r = apply(run, { type: 'plan', plan: { goal: 'g', playbook: 'build', complexity: 5, steps, ...extra } }, 2)
+  assert.equal(r.ok, true, r.error)
+  return run
+}
+
+test('who comes after a step: its dependents, else the next wave; an inline step is the agenX', () => {
+  const run = planned([
+    { id: 'map', title: 'Mapear', role: 'scout', wave: 1, agent: agent('Scout') },
+    { id: 'api', title: 'API', role: 'builder', wave: 2, dependsOn: ['map'], agent: agent('Dev') },
+    { id: 'tela', title: 'Tela', role: 'builder', wave: 2, agent: agent('Front') },
+    { id: 'qa', title: 'QA', role: 'checker', wave: 3, dependsOn: ['api'], agent: agent('QA') },
+    { id: 'fim', title: 'Fechar', role: 'builder', wave: 4, mode: 'inline' },
+  ])
+  const at = id => run.steps.find(s => s.id === id)
+  assert.deepEqual(nextOfStep(run, at('map')), ['Dev'])
+  assert.deepEqual(nextOfStep(run, at('tela')), ['QA'])
+  assert.deepEqual(nextOfStep(run, at('qa')), ['agenX'])
+  assert.deepEqual(nextOfStep(run, at('fim')), [])
+  assert.deepEqual(nextAgentsOf(run, 'Dev'), ['QA'])
+})
+
+test('the team block tells the agent news comes by itself and how to hand over in the channel', () => {
+  const block = teamBlock({ name: 'Dev', file: 'C:/b/Dev.md', cli: 'C:/p/agenx.mjs', sessionId: 's1', team: ['Dev', 'QA'], next: ['QA'] })
+  assert.match(block, /chegam sozinhas, num lembrete logo depois de uma ação sua/)
+  assert.match(block, /quem vem depois: QA/)
+  assert.match(block, /chat send --as "Dev" --to "QA" --session s1 "Terminei <a etapa>: <o que entreguei e onde>\. @QA,/)
+  assert.doesNotMatch(block.trimEnd(), /\n/)
+  const last = teamBlock({ name: 'QA', file: 'C:/b/QA.md', cli: 'C:/p/agenx.mjs', sessionId: 's1', team: ['Dev', 'QA'] })
+  assert.match(last, /você é o último: avise o agenX/)
+  assert.match(last, /--to "agenX"/)
+})
+
+test('an agent’s actions are kept as its thoughts: one line per change, at most 200', () => {
+  const run = planned([{ id: 'api', title: 'API', role: 'builder', wave: 1, agent: agent('Dev') }])
+  apply(run, { type: 'approve' }, 3)
+  apply(run, { type: 'agent-start', stepId: 'api', toolUseId: 't1' }, 4)
+  apply(run, { type: 'agent-bind', toolUseId: 't1', agentId: 'a1' }, 4)
+  for (const [i, text] of ['lendo a.ts', 'lendo a.ts', 'editando a.ts'].entries()) apply(run, { type: 'agent-activity', agentId: 'a1', text }, 10 + i)
+  assert.deepEqual(run.steps[0].log, [{ text: 'lendo a.ts', at: 10 }, { text: 'editando a.ts', at: 12 }])
+  for (let i = 0; i < 250; i++) apply(run, { type: 'agent-activity', agentId: 'a1', text: `rodando teste ${i}` }, 100 + i)
+  assert.equal(run.steps[0].log.length, 200)
+  assert.equal(run.steps[0].log.at(-1).text, 'rodando teste 249')
+})
+
+test('another agent for a step brings its role and its band, and a hand-picked tier unpins', () => {
+  const run = planned([{ id: 'api', title: 'API', role: 'builder', wave: 1, agent: agent('Dev') }])
+  assert.equal(apply(run, { type: 'edit-step', stepId: 'api', patch: { model: 'opus' } }, 3).ok, true)
+  assert.equal(run.steps[0].isPinned, true)
+  assert.equal(apply(run, { type: 'edit-step', stepId: 'api', patch: { agent: agent('QA', 'haiku/high'), role: 'checker' } }, 4).ok, true)
+  const s = run.steps[0]
+  assert.deepEqual([s.agent.name, s.role, s.mode, s.model, s.effort, s.isPinned], ['QA', 'checker', 'agent', 'haiku', 'high', undefined])
+  assert.match(apply(run, { type: 'edit-step', stepId: 'api', patch: { agent: { name: '' } } }, 5).error, /inválid/)
+})
+
+test('a new default for an agent moves its steps that follow the defaults and unpins the one that chose it', () => {
+  const run = planned(
+    [
+      { id: 'a', title: 'A', role: 'builder', wave: 1, agent: agent('Dev') },
+      { id: 'b', title: 'B', role: 'builder', wave: 2, agent: agent('Dev') },
+    ],
+    { newAgents: [{ name: 'Dev', scope: 'global', role: 'builder', description: 'd', instructions: 'i', bands: { simples: 'sonnet/low', media: 'sonnet/medium', complexa: 'opus/high' } }] },
+  )
+  apply(run, { type: 'edit-step', stepId: 'a', patch: { model: 'opus', effort: 'high' } }, 3)
+  assert.equal(apply(run, { type: 'agent-base', name: 'Dev', band: 'media', base: { model: 'opus', effort: 'high' } }, 4).ok, true)
+  assert.deepEqual(run.steps.map(s => [s.model, s.effort, s.isPinned]), [['opus', 'high', undefined], ['opus', 'high', undefined]])
+  assert.deepEqual(run.newAgents[0].bands.media, { model: 'opus', effort: 'high' })
+})
+
+test('the chat rules the mod shares: who a message reaches, and the reminder it reads', () => {
+  const all = parseChat(['{"id":"1","at":1,"from":"Você","to":["Dev"],"text":"oi","thread":"Dev"}', 'lixo', '{"id":"2","at":2,"from":"Dev","to":[],"text":"eu"}', '{"id":"3","at":3,"from":"agenX","to":["QA"],"text":"só QA"}', ''].join('\n'))
+  assert.equal(all.length, 3)
+  assert.deepEqual(all.filter(m => chatReaches(m, 'Dev')).map(m => m.id), ['1'])
+  assert.match(chatReminder('Dev', all.slice(0, 1)), /^\[agenx\] Mensagens novas para Dev[\s\S]*\[DM com Dev\] Você → Dev: oi$/)
+})
+
+// ---------------------------------------------------------------- the CLI
+
+const plan = steps => JSON.stringify({ goal: 'Fazer', playbook: 'build', complexity: 5, steps })
+
+test('every subagent step names a team agent; the agenX’s own steps need none', () => {
+  const err = fails('s-cli', ['plan'], plan([{ id: 'a', title: 'A', role: 'builder', wave: 1 }]))
+  assert.match(err, /etapa a: toda etapa de subagente roda como um agente do time/)
+  assert.match(cli('s-cli', ['plan'], plan([{ id: 'a', title: 'A', agentName: 'Dev', wave: 1 }, { id: 'b', title: 'B', mode: 'inline', role: 'builder', wave: 2 }])), /aguardando aprovação/)
+})
+
+test('a finished step whose agent kept quiet gets its handoff from the agenX, once; one that spoke gets none', () => {
+  const sid = 's-hand'
+  cli(sid, ['plan'], plan([{ id: 'api', title: 'API', agentName: 'Dev', wave: 1 }, { id: 'qa', title: 'Testar', agentName: 'QA', wave: 2, dependsOn: ['api'] }, { id: 'fim', title: 'Fechar', mode: 'inline', role: 'builder', wave: 3 }]))
+  cli(sid, ['approve'])
+  cli(sid, ['step', 'api', 'running'])
+  const out = cli(sid, ['step', 'api', 'done', '--note', 'rota /health pronta'])
+  assert.match(out, /Passagem no canal \(Dev não avisou\): Dev terminou "API": rota \/health pronta\. @QA, é a sua vez\./)
+  assert.doesNotMatch(cli(sid, ['step', 'api', 'done']), /Passagem/)
+  cli(sid, ['step', 'qa', 'running'])
+  cli(sid, ['chat', 'send', '--as', 'QA', '--to', 'agenX', 'Terminei os testes. @agenX, tudo verde.'])
+  assert.doesNotMatch(cli(sid, ['step', 'qa', 'done', '--note', 'ok']), /Passagem/)
+  const chat = readFileSync(join(HOME, 'runs', sid, 'chat.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
+  assert.deepEqual(chat.map(m => [m.from, m.to.join(','), m.handoff ?? null]), [['agenX', 'QA', 'api'], ['QA', 'agenX', null]])
+})
+
+// ---------------------------------------------------------------- the dashboard
+
+test('the Fluxo tab lists the team, gives a step an agent by name and saves a tier as the agent’s default', async () => {
+  const sid = 's-dash'
+  cli(sid, ['plan'], plan([{ id: 'api', title: 'API', agentName: 'Dev', wave: 1 }]))
+  const team = await (await fetch(`${BASE}/api/runs/${sid}/team`)).json()
+  assert.deepEqual(team.agents.map(a => [a.name, a.role]), [['Dev', 'builder'], ['QA', 'checker']])
+
+  let r = await post(sid, { type: 'edit-step', stepId: 'api', patch: { agentName: 'QA' } })
+  assert.equal(r.ok, true, r.error)
+  assert.deepEqual([r.run.steps[0].agent.name, r.run.steps[0].role, r.run.steps[0].model, r.run.steps[0].effort], ['QA', 'checker', 'sonnet', 'high'])
+  r = await post(sid, { type: 'edit-step', stepId: 'api', patch: { agentName: 'Ninguém' } })
+  assert.match(r.error, /não existe no cérebro/)
+
+  r = await post(sid, { type: 'edit-step', stepId: 'api', patch: { model: 'opus', effort: 'xhigh' } })
+  assert.equal(r.run.steps[0].isPinned, true)
+  r = await post(sid, { type: 'save-agent-default', stepId: 'api' })
+  assert.equal(r.ok, true, r.error)
+  assert.match(r.text, /QA: opus\/xhigh é o padrão na faixa média/)
+  assert.equal(r.run.steps[0].isPinned, undefined)
+  const text = readFileSync(join(AGENTS, 'QA.md'), 'utf8')
+  assert.match(text, /^media: opus\/xhigh$/m)
+  assert.match(text, /^\| média \(4–6\) \| opus\/xhigh \|$/m)
+  assert.match(text, /^simples: sonnet\/high$/m, 'the other bands stay')
+
+  r = await post(sid, { type: 'add-step', step: { id: 'doc', title: 'Docs', wave: 2, agentName: 'Dev' } })
+  assert.equal(r.ok, true, r.error)
+  assert.equal(r.run.steps.at(-1).agent.name, 'Dev')
+})
+
+test('a plan can still be validated from the core with steps that have no agent (old runs keep working)', () => {
+  assert.deepEqual(validatePlan({ goal: 'g', playbook: 'p', steps: [{ id: 'a', title: 'A', role: 'builder' }] }).errors, [])
+})

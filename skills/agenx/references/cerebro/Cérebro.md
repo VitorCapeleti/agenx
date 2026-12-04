@@ -9,7 +9,7 @@ aliases: [Índice]
 
 # Cérebro
 
-O índice do cofre do Ultron. As regras estão em [[Regras do cérebro]].
+O índice do cofre do agenX. As regras estão em [[Regras do cérebro]].
 
 ## Repositórios
 

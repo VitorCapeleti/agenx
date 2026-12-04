@@ -1,7 +1,7 @@
-// The brain's idle hologram: the interface an AI shows while it talks, in Ultron red. Segmented rings
+// The brain's idle hologram: the interface an AI shows while it talks, in agenX red. Segmented rings
 // turning in opposite directions, ticks around the edge, and a voice wave pulsing in the core.
 
-const RED = [225, 38, 59]
+const RED = [155, 107, 255]
 const rgba = a => `rgba(${RED[0]},${RED[1]},${RED[2]},${a})`
 
 /** One ring of arcs: `parts` segments with gaps, turned by `turn`, at radius `r`. */

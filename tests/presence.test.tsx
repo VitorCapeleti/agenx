@@ -4,17 +4,17 @@ import type { On } from 'claude-code'
 
 const HOME = 'C:/Users/tester'
 const SID = 'sess-9'
-const INFO = `${HOME}/.claude/ultron/sessions/${SID}.json`
-const TASK = `${HOME}/.claude/ultron/sessions/${SID}.task.json`
+const INFO = `${HOME}/.claude/agenx/sessions/${SID}.json`
+const TASK = `${HOME}/.claude/agenx/sessions/${SID}.task.json`
 
 const PANE = {
-  plugin: 'ultron',
+  plugin: 'agenx',
   component: 'Pane',
-  requestId: 'ultron',
-  props: { title: '🤖 Ultron', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  requestId: 'agenx',
+  props: { title: '🤖 agenX', isFocused: false, bodyColumns: 44, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
 } as const
 
-/** The world beneath the mod in a session where /ultron never ran. */
+/** The world beneath the mod in a session where /agenx never ran. */
 function world(on: On, seed: Record<string, string> = {}, opts: { noRepo?: boolean } = {}) {
   const key = (p: string) => p.replace(/\\/g, '/')
   const files: Record<string, string> = {}
@@ -52,7 +52,7 @@ function world(on: On, seed: Record<string, string> = {}, opts: { noRepo?: boole
     const stdout = e.argv[0] === 'git' ? (opts.noRepo ? '' : (GIT[e.argv.slice(1).join(' ')] ?? '')) : ''
     return { value: { exitCode: stdout || e.argv[0] !== 'git' ? 0 : 128, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('command.list', () => ({ value: [{ name: 'ultron:ultron', description: 'Ultron', source: 'plugin' }] }))
+  on('command.list', () => ({ value: [{ name: 'agenx:agenx', description: 'agenX', source: 'plugin' }] }))
   const commands: { command: string; args: string }[] = []
   on('command.run', (_, e) => {
     commands.push({ command: e.command, args: e.args })
@@ -70,7 +70,7 @@ test('every session registers itself, opens the pane and keeps the dashboard up'
   expect(info.branch).toBe('feat/login')
   expect(info.repo).toEqual({ key: 'acme/app', name: 'Acme/app', root: 'C:/proj/app' })
   expect(info.at).toBe(10_000)
-  expect(opened).toEqual(['ultron'])
+  expect(opened).toEqual(['agenx'])
   expect(ran.some(argv => argv[0] === 'node' && argv.includes('dashboard') && argv.includes('--no-open'))).toBe(true)
 })
 
@@ -83,11 +83,11 @@ test('the heartbeat moves while the session is open, and the end is written', as
   expect(JSON.parse(files[INFO]!).endedAt).toBeGreaterThan(10_000)
 })
 
-test('a task from the dashboard runs once as /ultron <task>', async ($, on) => {
+test('a task from the dashboard runs once as /agenx <task>', async ($, on) => {
   const { files, clock, commands } = world(on, { [TASK]: JSON.stringify({ id: 't1', prompt: 'adicionar testes de login', at: 9_000 }) })
   await $.session.start({ cwd: 'C:/proj/app', surface: 'terminal', isInteractive: true })
   await clock.advance(2100)
-  expect(commands).toEqual([{ command: 'ultron:ultron', args: 'adicionar testes de login' }])
+  expect(commands).toEqual([{ command: 'agenx:agenx', args: 'adicionar testes de login' }])
   expect(JSON.parse(files[TASK]!).takenAt).toBeGreaterThan(0)
   await clock.advance(4100)
   expect(commands.length).toBe(1)
@@ -100,7 +100,7 @@ test('a task taken back in the dashboard does not run', async ($, on) => {
   expect(commands).toEqual([])
 })
 
-test('the pane shows Ultron waiting for a task in a session with no flow', async ($, on) => {
+test('the pane shows agenX waiting for a task in a session with no flow', async ($, on) => {
   world(on)
   await $.session.start({ cwd: 'C:/proj/app', surface: 'terminal', isInteractive: true })
   for (const surface of ['terminal', 'desktop'] as const) {
@@ -118,13 +118,13 @@ test('a session with no person at it (claude -p, an SDK run) does not register',
   expect(opened).toEqual([])
 })
 
-const NAMES = `${HOME}/.claude/ultron/names.json`
+const NAMES = `${HOME}/.claude/agenx/names.json`
 
-test('the pane shows the Marvel AI the dashboard gave the session’s repo, in its colour', async ($, on) => {
-  world(on, { [NAMES]: JSON.stringify({ repos: { 'acme/app': { name: 'JARVIS', color: '#4db8ff', since: 1 } }, last: {} }) })
+test('the pane shows the gem the dashboard gave the session’s repo, in its colour', async ($, on) => {
+  world(on, { [NAMES]: JSON.stringify({ repos: { 'acme/app': { name: 'Ametista', color: '#b98cff', since: 1 } }, last: {} }) })
   await $.session.start({ cwd: 'C:/proj/app', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /◉ JARVIS/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /◉ Ametista/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /Acme\/app/ })).toBeTruthy()
   await ui.unmount()
 })
@@ -138,20 +138,20 @@ test('a session outside a repository has no AI name', async ($, on) => {
   await ui.unmount()
 })
 
-test('Ultron speaks his mind in the balloon, with no flow yet', async ($, on) => {
+test('agenX says its line in the balloon, with no flow yet', async ($, on) => {
   world(on)
   await $.session.start({ cwd: 'C:/proj/app', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect(await ui.find({ type: 'Text', text: /tédio|dominar o mundo|Ocioso|pausa estratégica/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /problema bonito|Circuitos aquecidos|Pronto quando|Tudo calmo/ })).toBeTruthy()
   await ui.unmount()
 })
 
 // /resume inside an open process: the old session ends, the process goes on
 // under the resumed id, and no session.start fires for it.
 const OLD = 'sess-new'
-const OLD_INFO = `${HOME}/.claude/ultron/sessions/${OLD}.json`
-const RESUMED_RUN = `${HOME}/.claude/ultron/runs/${SID}/run.json`
-const RESUMED_BEAT = `${HOME}/.claude/ultron/runs/${SID}/mod.json`
+const OLD_INFO = `${HOME}/.claude/agenx/sessions/${OLD}.json`
+const RESUMED_RUN = `${HOME}/.claude/agenx/runs/${SID}/run.json`
+const RESUMED_BEAT = `${HOME}/.claude/agenx/runs/${SID}/mod.json`
 const closedYesterday = JSON.stringify({ sessionId: SID, cwd: 'C:/proj/app', branch: null, repo: null, startedAt: 1_000, at: 2_000, endedAt: 2_000 })
 
 async function resumeInto($: Engine, w: ReturnType<typeof world>) {

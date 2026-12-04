@@ -1,5 +1,5 @@
-// A Marvel AI's name and hologram colour for each repository with an open
-// session. The name holds while the repo has a session open; when its last
+// A gem's name and hologram colour for each repository with an open
+// session: the repo's AI, an agenX in that gem's colour. The name holds while the repo has a session open; when its last
 // session closes the name goes back to the pool, and next time the repo gets
 // another one (never the one it just had). Written only by the dashboard
 // server, in names.json; the mod reads it to show the name in its pane.
@@ -7,21 +7,21 @@ import { join } from 'node:path'
 
 import { HOME, readJson, writeJsonAtomic } from './store.mjs'
 
-export const AIS = [
-  { name: 'JARVIS', color: '#4db8ff' },
-  { name: 'F.R.I.D.A.Y.', color: '#ffa53d' },
-  { name: 'E.D.I.T.H.', color: '#5fe39b' },
-  { name: 'Jocasta', color: '#ff6fae' },
-  { name: 'Visão', color: '#f2c94c' },
-  { name: 'Karen', color: '#b48cff' },
-  { name: 'H.O.M.E.R.', color: '#3fd1c7' },
-  { name: 'AIDA', color: '#ff7a6b' },
-  { name: 'Veronica', color: '#a6e35a' },
-  { name: 'Dum-E', color: '#9fb3c8' },
+export const GEMS = [
+  { name: 'Ametista', color: '#b98cff' },
+  { name: 'Ônix', color: '#a6a2b1' },
+  { name: 'Opala', color: '#7fe3d6' },
+  { name: 'Safira', color: '#4f8bff' },
+  { name: 'Topázio', color: '#ffb547' },
+  { name: 'Jade', color: '#3ed6a5' },
+  { name: 'Rubi', color: '#ff5d7a' },
+  { name: 'Citrino', color: '#f2d04b' },
+  { name: 'Turmalina', color: '#ff7fc8' },
+  { name: 'Quartzo', color: '#e8dccb' },
 ]
 
 /** An open session outside any repository: no AI name, this colour. */
-export const NO_REPO_COLOR = '#8a93a6'
+export const NO_REPO_COLOR = '#a6a2b1'
 
 const ROMAN = ['', ' II', ' III', ' IV', ' V', ' VI', ' VII', ' VIII', ' IX', ' X']
 
@@ -56,12 +56,12 @@ export function assign(openRepoKeys, { file = NAMES_FILE, random = Math.random }
   for (const key of open) {
     if (repos[key]) continue
     const taken = new Set(Object.values(repos).map(a => a.name))
-    const free = AIS.filter(ai => !taken.has(ai.name) && ai.name !== last[key])
+    const free = GEMS.filter(ai => !taken.has(ai.name) && ai.name !== last[key])
     let chosen
     if (free.length) chosen = { ...pick(free, random) }
     else {
-      // Every name is out: the same AI again, with a numeral (JARVIS II).
-      const base = pick(AIS.filter(ai => ai.name !== last[key]), random)
+      // Every name is out: the same gem again, with a numeral (Ametista II).
+      const base = pick(GEMS.filter(ai => ai.name !== last[key]), random)
       const suffix = ROMAN.slice(1).find(s => !taken.has(base.name + s)) ?? ` ${taken.size}`
       chosen = { name: base.name + suffix, color: base.color }
     }

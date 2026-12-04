@@ -1,9 +1,31 @@
 import { hideBrain, hrefFor as brainHref, mountBrain, showBrain } from './brain.js'
 import { drawAllHolos } from './holo.js'
+import { face, mountTeam, renderTeam, unreadTotal } from './team.js'
 import { lineFor, momentOf } from './quotes.js'
-import { draw, drawHead } from './sprite.js'
+import { agenxOn } from './agenx.js'
 
 const $ = id => document.getElementById(id)
+
+// ------------------------------------------------------------ theme: follow the system, or light / dark
+
+const THEME_KEY = 'agenx.theme'
+const lightScheme = matchMedia('(prefers-color-scheme: light)')
+
+function applyTheme(t) {
+  const root = document.documentElement
+  root.dataset.theme = t
+  root.dataset.resolved = t === 'system' ? (lightScheme.matches ? 'light' : 'dark') : t
+  for (const b of document.querySelectorAll('.theme button')) {
+    b.classList.toggle('on', b.dataset.t === t)
+    b.setAttribute('aria-pressed', String(b.dataset.t === t))
+  }
+  try {
+    localStorage.setItem(THEME_KEY, t)
+  } catch {}
+}
+for (const b of document.querySelectorAll('.theme button')) b.onclick = () => applyTheme(b.dataset.t)
+lightScheme.addEventListener('change', () => applyTheme(document.documentElement.dataset.theme || 'system'))
+applyTheme(document.documentElement.dataset.theme || 'system')
 
 const S = {
   meta: null,
@@ -12,12 +34,17 @@ const S = {
   /** `sessions`, `finished` or `flow`; `sid` is the flow's session. */
   view: 'sessions',
   sid: '',
+  /** Inside a session: `team` (Equipe, the default) or `flow` (Fluxo). */
+  pane: 'team',
   run: null,
   isAlive: false,
   /** The repo agent's name, from its file, when the run carries one. */
   agent: null,
   isLive: false,
   isTableDirty: false,
+  /** The run's chat and who is in it (from the run's stream). */
+  chat: [],
+  participants: [],
   walker: { left: null, movingUntil: 0 },
 }
 
@@ -32,7 +59,7 @@ const STATUS_PT = {
 }
 const STEP_PT = { pending: '○ pendente', running: '◉ rodando', done: '● feita', failed: '✖ falhou', skipped: '⊘ pulada' }
 const TIER_VAR = { haiku: 'var(--haiku)', sonnet: 'var(--sonnet)', opus: 'var(--opus)' }
-const AGENT_TYPES = ['general-purpose', 'Explore', 'Plan']
+
 
 /** Builds an element; strings become text, never HTML. */
 function el(tag, props = {}, ...children) {
@@ -45,7 +72,7 @@ function el(tag, props = {}, ...children) {
     else if (k in node && typeof v !== 'string') node[k] = v
     else node.setAttribute(k, v === true ? '' : v)
   }
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c))
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c))
   return node
 }
 
@@ -61,6 +88,23 @@ function toast(text, isError = false) {
   t.hidden = false
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (t.hidden = true), 3200)
+}
+
+/** Sends a command and gives back the server's answer (or null), applying the run it returns. */
+async function postRaw(cmd) {
+  try {
+    const r = await fetch(`/api/runs/${encodeURIComponent(S.sid)}/commands`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(cmd) })
+    const body = await r.json()
+    if (!body.ok) {
+      toast(body.error ?? 'Não deu certo', true)
+      return null
+    }
+    if (body.run) apply({ run: body.run, isAlive: body.isAlive })
+    return body
+  } catch (err) {
+    toast(`Sem conexão com o dashboard: ${err.message}`, true)
+    return null
+  }
 }
 
 async function post(cmd) {
@@ -127,18 +171,26 @@ function route() {
   if (legacy && !location.hash) {
     history.replaceState(null, '', `${location.pathname}#/sessao/${encodeURIComponent(legacy)}`)
   }
-  const m = /^#\/sessao\/([\w-]{1,80})$/.exec(location.hash)
+  const m = /^#\/sessao\/([\w-]{1,80})(?:\/(equipe|fluxo))?$/.exec(location.hash)
   const mb = /^#\/cerebro(\?grafo)?(?:\/(.*))?$/.exec(location.hash)
   const view = m ? 'flow' : mb ? 'brain' : location.hash === '#/finalizadas' ? 'finished' : 'sessions'
   const sid = m ? m[1] : ''
   if (sid !== S.sid) {
     S.run = null
     S.agent = null
+    S.chat = []
+    S.participants = []
     S.isAlive = false
     S.walker = { left: null, movingUntil: 0 }
   }
   S.view = view
   S.sid = sid
+  S.pane = m && m[2] === 'fluxo' ? 'flow' : 'team'
+  document.querySelector('.layout').classList.toggle('is-team', view === 'flow' && S.pane === 'team')
+  if (sid) {
+    $('subtab-team').href = `#/sessao/${encodeURIComponent(sid)}`
+    $('subtab-flow').href = `#/sessao/${encodeURIComponent(sid)}/fluxo`
+  }
   $('view-sessions').hidden = view !== 'sessions'
   $('view-finished').hidden = view !== 'finished'
   $('view-flow').hidden = view !== 'flow'
@@ -200,7 +252,7 @@ function stepLine(run) {
   if (run.status === 'done') return `Concluído · ${run.done}/${run.total} etapas`
   if (run.status === 'awaiting_approval') return `Aguardando aprovação · ${run.total} etapas em ${run.waves} onda(s)`
   if (!run.step) return `${run.done}/${run.total} etapas`
-  const who = run.step.mode === 'inline' ? 'Ultron' : `${run.step.model}/${run.step.effort}`
+  const who = run.step.mode === 'inline' ? 'agenX' : `${run.step.model}/${run.step.effort}`
   const more = run.running > 1 ? ` (+${run.running - 1})` : ''
   return `Onda ${run.wave}/${run.waves} · ${run.step.title}${more} · ${who}`
 }
@@ -209,7 +261,7 @@ function statusBadge(status) {
   return el('span', { class: `status-badge st-${status}` }, STATUS_PT[status] ?? status)
 }
 
-const NEUTRAL = '#8a93a6'
+const NEUTRAL = '#a6a2b1'
 
 /** The hologram of the session's AI; a closed or repo-less session gets a faint neutral one. */
 function holo(s, size) {
@@ -233,7 +285,7 @@ function flowBlock(s, isCompact) {
     )
   }
   if (s.pendingTask) return el('p', { class: 'scard-todo' }, '⏳ Tarefa na fila: ', el('span', { class: 'muted' }, s.pendingTask.prompt))
-  return el('p', { class: 'scard-todo' }, 'Sem fluxo do Ultron. ', el('strong', {}, 'Defina uma tarefa'), ' para montar o fluxo.')
+  return el('p', { class: 'scard-todo' }, 'Sem fluxo do agenX. ', el('strong', {}, 'Defina uma tarefa'), ' para montar o fluxo.')
 }
 
 function sessionCard(s, kind) {
@@ -339,7 +391,7 @@ function renderLists() {
   if (S.view === 'finished') {
     $('finished-grid').replaceChildren(...finished.map(s => sessionCard(s, 'finished')))
     $('finished-empty').hidden = finished.length > 0
-    $('finished-caption').textContent = finished.length ? `${finished.length} sessão(ões) encerrada(s) em que o Ultron trabalhou` : ''
+    $('finished-caption').textContent = finished.length ? `${finished.length} sessão(ões) encerrada(s) em que o agenX trabalhou` : ''
   }
   $('rail-list').replaceChildren(...running.map(s => sessionCard(s, 'rail')))
   $('rail-empty').hidden = running.length > 0
@@ -359,7 +411,7 @@ function renderSessionHead() {
   $('session-title').textContent = title
   const meta = []
   if (s?.repo) meta.push(el('span', { class: 'chip mono' }, s.repo.name))
-  if (s?.repo?.key) meta.push(el('a', { class: 'chip brain-chip', href: brainHref(brainFolder(s.repo.key)), title: 'O que o Ultron sabe deste repositório' }, '◎ Cérebro do repo'))
+  if (s?.repo?.key) meta.push(el('a', { class: 'chip brain-chip', href: brainHref(brainFolder(s.repo.key)), title: 'O que o agenX sabe deste repositório' }, '◎ Cérebro do repo'))
   if (s?.branch) meta.push(el('span', { class: 'chip branch' }, '⎇ ', s.branch))
   if (s?.cwd) meta.push(el('span', { class: 'mono muted small', title: s.cwd }, shortPath(s.cwd)))
   meta.push(
@@ -404,9 +456,9 @@ function renderStart() {
   const isOpen = Boolean(s?.isAlive)
   $('start-title').textContent = isOpen ? (run ? 'Nova tarefa nesta sessão' : 'Iniciar uma tarefa nesta sessão') : 'Continuar esta sessão com uma nova tarefa'
   $('start-hint').textContent = isOpen
-    ? 'A tarefa roda como /ultron <tarefa> no terminal desta sessão. O Ultron monta o fluxo e espera a sua aprovação aqui.'
+    ? 'A tarefa roda como /agenx <tarefa> no terminal desta sessão. O agenX monta o fluxo e espera a sua aprovação aqui.'
     : 'Abre um terminal na pasta da sessão com claude --resume. A tarefa começa assim que a sessão voltar, e o plano espera a sua aprovação.'
-  $('start-submit').textContent = isOpen ? 'Iniciar com o Ultron' : 'Abrir sessão e iniciar'
+  $('start-submit').textContent = isOpen ? 'Iniciar com o agenX' : 'Abrir sessão e iniciar'
   const pending = s?.pendingTask
   $('start-pending').hidden = !pending
   $('start-form').hidden = Boolean(pending)
@@ -431,7 +483,7 @@ async function sendTask(body) {
     }
     if (answer.warning) toast(answer.warning, true)
     else if (answer.mode === 'opened') toast('Abrindo a sessão num terminal; a tarefa começa quando ela voltar.')
-    else if (answer.mode === 'sent') toast('Tarefa enviada: o Ultron vai montar o fluxo nesta sessão.')
+    else if (answer.mode === 'sent') toast('Tarefa enviada: o agenX vai montar o fluxo nesta sessão.')
     return true
   } catch (err) {
     toast(`Sem conexão com o dashboard: ${err.message}`, true)
@@ -439,8 +491,10 @@ async function sendTask(body) {
   }
 }
 
-function apply({ run, isAlive, agent }) {
+function apply({ run, isAlive, agent, chat, participants }) {
   S.run = run
+  if (chat !== undefined) S.chat = chat
+  if (participants !== undefined) S.participants = participants
   // The session's own heartbeat says whether it is open; the run's says whether the flow answers.
   S.isAlive = Boolean(sessionOf(S.sid)?.isAlive || isAlive)
   if (agent !== undefined) S.agent = agent
@@ -449,9 +503,30 @@ function apply({ run, isAlive, agent }) {
 
 // ------------------------------------------------------------ render
 
+// The Equipe tab fills the window below the session header: its height is the window minus where it starts.
+function fitTeam() {
+  const body = $('team-body')
+  if (S.view !== 'flow' || S.pane !== 'team' || body.hidden) return
+  const top = Math.round(body.getBoundingClientRect().top + window.scrollY)
+  document.documentElement.style.setProperty('--team-top', `${top}px`)
+}
+
 function render() {
   renderPills()
   if (S.view !== 'flow') return
+  const isTeam = S.pane === 'team'
+  $('subtab-team').classList.toggle('on', isTeam)
+  $('subtab-flow').classList.toggle('on', !isTeam)
+  $('subtab-team').setAttribute('aria-current', isTeam ? 'page' : 'false')
+  $('subtab-flow').setAttribute('aria-current', isTeam ? 'false' : 'page')
+  $('team').hidden = !isTeam
+  $('flow-pane').hidden = isTeam
+  renderTeam({ sid: S.sid, run: S.run, chat: S.chat, participants: S.participants, isAlive: S.isAlive, isVisible: isTeam })
+  fitTeam()
+  const unread = unreadTotal()
+  $('team-badge').hidden = isTeam || !unread
+  $('team-badge').textContent = String(unread)
+  if (isTeam) return
   renderStart()
   const run = S.run
   const hasRun = Boolean(run && run.revision > 0)
@@ -485,6 +560,26 @@ function renderBanner(run) {
   if (!waiting) return
   const changed = run.events.filter(e => e.text.includes(`rev ${run.revision}`)).at(-1)
   $('approval-detail').textContent = `Revisão ${run.revision}${changed ? ` — última mudança: ${changed.text.split(' → ')[0]} (${changed.by})` : ''}. Aprove aqui ou responda "aprovar" no chat.`
+  const fresh = run.newAgents ?? []
+  $('approval-agents').hidden = !fresh.length
+  $('approval-agents').replaceChildren(
+    ...(fresh.length
+      ? [
+          el('div', { class: 'eyebrow' }, 'Agentes novos: vão para o cérebro quando você aprovar'),
+          ...fresh.map(a =>
+            el(
+              'div',
+              { class: 'new-agent' },
+              el('strong', {}, a.name),
+              el('span', { class: 'chip' }, a.scope === 'global' ? 'todos os repos' : 'este repo'),
+              el('span', { class: 'chip' }, a.role),
+              ...['simples', 'media', 'complexa'].map(b => el('span', { class: 'chip tier-chip', style: `--tier:${TIER_VAR[a.bands[b].model]}` }, `${b === 'media' ? 'média' : b} ${a.bands[b].model}/${a.bands[b].effort}`)),
+              el('p', { class: 'muted small' }, a.description),
+            ),
+          ),
+        ]
+      : []),
+  )
 }
 
 function renderHero(run) {
@@ -539,7 +634,7 @@ function renderJourney(run) {
       'div',
       { class: cls, 'data-i': i },
       el('div', { class: 'node' }),
-      el('div', { class: 'station-label' }, `ONDA ${st.wave}`),
+      el('div', { class: 'station-label' }, `Onda ${st.wave}`),
       el(
         'div',
         { class: 'cards' },
@@ -547,8 +642,8 @@ function renderJourney(run) {
           el(
             'div',
             { class: `card ${s.status}`, style: `--tier:${TIER_VAR[s.model]}`, title: `${s.title}\n${s.role} · ${s.mode === 'inline' ? 'inline' : s.agentType}` },
-            el('div', { class: 'card-title' }, s.title),
-            el('div', { class: 'card-meta' }, el('span', { class: 'mono' }, s.id), el('span', {}, s.mode === 'inline' ? 'Ultron' : `${s.model}/${s.effort}`)),
+            el('div', { class: 'card-top' }, face(s.mode === 'inline' ? 'agenX' : (s.agent?.name ?? s.id), 28, run), el('div', { class: 'card-title' }, s.title)),
+            el('div', { class: 'card-meta' }, el('span', { class: 'mono' }, s.id), el('span', {}, s.mode === 'inline' ? 'agenX' : `${s.model}/${s.effort}`)),
           ),
         ),
       ),
@@ -559,7 +654,7 @@ function renderJourney(run) {
       'div',
       { class: `station finish ${run.status === 'done' ? 'current done' : ''}`, 'data-i': stations.length },
       el('div', { class: 'node' }),
-      el('div', { class: 'station-label' }, 'FIM'),
+      el('div', { class: 'station-label' }, 'Fim'),
       el('div', { class: 'flag' }, run.status === 'done' ? '🏁' : '⚑'),
     ),
   )
@@ -571,9 +666,9 @@ function renderJourney(run) {
 }
 
 /** Half the walker's width (see .walker in styles.css). */
-const WALKER_HALF = 80
+const WALKER_HALF = 70
 
-/** Puts Ultron over the station in progress; the CSS transition makes him walk there. */
+/** Puts agenX over the station in progress; the CSS transition makes him walk there. */
 function placeWalker(at) {
   const target = $('stations').querySelector(`[data-i="${at}"] .node`)
   const journey = $('journey')
@@ -590,10 +685,10 @@ function placeWalker(at) {
   fitSay()
 }
 
-/** Where the bubble starts, past Ultron (see .say in styles.css). */
-const SAY_OFFSET = 112
+/** Where the bubble starts, past agenX (see .say in styles.css). */
+const SAY_OFFSET = 122
 
-/** Turns the speech bubble to Ultron's left when it would run past the journey's right edge. */
+/** Turns the speech bubble to agenX's left when it would run past the journey's right edge. */
 function fitSay() {
   const walker = $('walker')
   const say = $('walker-say')
@@ -614,12 +709,43 @@ function pose(run, now) {
   return 'idle'
 }
 
-/** Ultron's line for the moment: the same one the terminal pane shows at the same time. */
+/** agenX's line for the moment: the same one the terminal pane shows at the same time. */
 function sayFor(run, p) {
   return lineFor(run, momentOf(run, p === 'walk'), Date.now())
 }
 
 const opt = (value, label, current) => el('option', { value, selected: value === current }, label)
+
+/** The value the agent select uses for a step the agenX does itself, with no subagent. */
+const INLINE = '__inline'
+
+/** The agents a step can be given in this session (the brain's and the plan's proposals), loaded once per revision. */
+function teamAgents(run) {
+  const key = `${S.sid}:${run.revision}:${(run.newAgents ?? []).map(a => a.name).join(',')}`
+  if (S.team?.key === key) return S.team.agents
+  if (S.team?.loading !== key) {
+    S.team = { key: S.team?.key, agents: S.team?.agents ?? [], loading: key }
+    fetch(`/api/runs/${encodeURIComponent(S.sid)}/team`)
+      .then(r => r.json())
+      .then(b => {
+        S.team = { key, agents: b.agents ?? [] }
+        if (S.run) renderTable(S.run)
+      })
+      .catch(() => (S.team = { key, agents: [] }))
+  }
+  return S.team.agents
+}
+
+/** The options of an agent select: the team, the step's own agent if it is not listed, and the agenX itself. */
+function agentOptions(agents, current, extra) {
+  const names = agents.map(a => a.name)
+  const list = extra && !names.includes(extra) ? [...agents, { name: extra, role: '', isNew: false }] : agents
+  return [
+    current === '' ? el('option', { value: '', selected: true, disabled: true }, '— escolha um agente —') : null,
+    ...list.map(a => opt(a.name, `${a.name}${a.isNew ? ' (novo)' : ''}`, current)),
+    opt(INLINE, 'agenX (sem subagente)', current),
+  ].filter(Boolean)
+}
 
 function renderTable(run) {
   S.isTableDirty = false
@@ -628,9 +754,9 @@ function renderTable(run) {
   const send = (s, patch) => post({ type: 'edit-step', stepId: s.id, patch })
   const rows = run.steps.map((s, i) => {
     const isLocked = locked(s)
-    const roles = Object.keys(meta.roles)
-    if (!roles.includes(s.role)) roles.push(s.role)
-    const types = AGENT_TYPES.includes(s.agentType) ? AGENT_TYPES : [...AGENT_TYPES, s.agentType]
+    const agents = teamAgents(run)
+    const current = s.mode === 'inline' ? INLINE : (s.agent?.name ?? '')
+    const role = meta.roles[s.role]?.label ?? s.role
     return el(
       'tr',
       { class: isLocked ? 'locked' : '' },
@@ -647,21 +773,32 @@ function renderTable(run) {
       el(
         'td',
         {},
-        el('div', { class: 'step-id' }, s.id),
+        el(
+          'div',
+          { class: 'step-id' },
+          s.id,
+        ),
         el('input', { class: 'title', value: s.title, disabled: isLocked, 'aria-label': `Título de ${s.id}`, onchange: e => send(s, { title: e.target.value }) }),
       ),
       el(
         'td',
-        {},
-        el('select', { disabled: isLocked, 'aria-label': `Papel de ${s.id}`, onchange: e => send(s, { role: e.target.value }) }, roles.map(r => opt(r, meta.roles[r]?.label ?? r, s.role))),
-      ),
-      el(
-        'td',
-        {},
-        el('select', { disabled: isLocked, 'aria-label': `Execução de ${s.id}`, onchange: e => send(s, { mode: e.target.value }) }, opt('agent', 'Subagente', s.mode), opt('inline', 'Ultron (inline)', s.mode)),
-        s.mode === 'agent'
-          ? el('select', { disabled: isLocked, 'aria-label': `Tipo de agente de ${s.id}`, style: 'margin-top:4px', onchange: e => send(s, { agentType: e.target.value }) }, types.map(t => opt(t, t, s.agentType)))
-          : null,
+        { class: 'agent-cell' },
+        el(
+          'div',
+          { class: 'agent-pick' },
+          s.mode === 'inline' ? face('agenX', 26, run) : s.agent ? face(s.agent.name, 26, run) : el('span', { class: 'agent-missing', title: 'Esta etapa ainda não tem agente' }, '?'),
+          el(
+            'select',
+            {
+              disabled: isLocked,
+              'aria-label': `Agente de ${s.id}`,
+              title: s.agent ? `${s.agent.file}\nBase pela complexidade: ${s.agent.base.model}/${s.agent.base.effort} (o perfil e o modo deslocam)\n${s.agent.native ? `Agente nativo ${s.agent.native}` : 'Roda como general-purpose lendo a nota (o nativo vale a partir da próxima sessão)'}` : '',
+              onchange: e => (e.target.value === INLINE ? send(s, { mode: 'inline' }) : send(s, { agentName: e.target.value })),
+            },
+            agentOptions(agents, current, s.agent?.name),
+          ),
+        ),
+        el('div', { class: 'agent-role muted small' }, s.mode === 'inline' ? 'o agenX faz, sem subagente' : role),
       ),
       el(
         'td',
@@ -672,6 +809,21 @@ function renderTable(run) {
         'td',
         {},
         el('select', { disabled: isLocked, 'aria-label': `Effort de ${s.id}`, onchange: e => send(s, { effort: e.target.value }) }, meta.efforts.map(m => opt(m, m, s.effort))),
+        s.agent && s.isPinned && s.mode !== 'inline'
+          ? el(
+              'button',
+              {
+                type: 'button',
+                class: 'save-default',
+                title: `Vale para esta run. Clique para gravar ${s.model}/${s.effort} como padrão de ${s.agent.name} no cérebro, na faixa desta complexidade.`,
+                onclick: async () => {
+                  const r = await postRaw({ type: 'save-agent-default', stepId: s.id })
+                  if (r) toast(r.text ?? 'Padrão salvo')
+                },
+              },
+              '★ padrão',
+            )
+          : null,
       ),
       el('td', {}, el('input', { class: 'wave', type: 'number', min: '1', value: String(s.wave), disabled: isLocked, 'aria-label': `Onda de ${s.id}`, onchange: e => send(s, { wave: Number(e.target.value) }) })),
       el(
@@ -692,7 +844,11 @@ function renderTable(run) {
   })
   $('flow-body').replaceChildren(...rows)
   const lockAdd = isTerminal(run.status)
-  for (const id of ['add-id', 'add-title', 'add-role', 'add-wave']) $(id).disabled = lockAdd
+  const pick = $('add-agent')
+  const chosen = pick.value
+  pick.replaceChildren(...agentOptions(teamAgents(run), chosen || '', null))
+  if (chosen) pick.value = chosen
+  for (const id of ['add-id', 'add-title', 'add-agent', 'add-wave']) $(id).disabled = lockAdd
   $('add-form').querySelector('button').disabled = lockAdd
 }
 
@@ -745,7 +901,7 @@ function renderMix(run) {
   $('tokens').textContent = `Peso relativo por tier (haiku 1 · sonnet 3 · opus 5), não preço.${inline ? ` ${inline} etapa(s) inline no modelo da sessão.` : ''}${used ? ` Tokens dos subagentes até agora: ${Math.round(used / 1000)}k.` : ''}`
 }
 
-/** A log line; the brain's lines link to the note the Ultron read or wrote. */
+/** A log line; the brain's lines link to the note the agenX read or wrote. */
 function logText(text) {
   const m = /^cérebro: (leu|escreveu) (.+?\.md)(#.*)?$/.exec(text)
   if (!m) return text
@@ -776,7 +932,7 @@ $('reject-form').onsubmit = async e => {
   if (await post({ type: 'reject', reason })) {
     $('reject-reason').value = ''
     $('reject-form').hidden = true
-    toast('Pedido enviado ao Ultron')
+    toast('Pedido enviado ao agenX')
   }
 }
 $('pause').onclick = () => post({ type: S.run?.status === 'paused' ? 'resume' : 'pause' })
@@ -801,7 +957,9 @@ $('cancel').onclick = e => {
 
 $('add-form').onsubmit = async e => {
   e.preventDefault()
-  const step = { id: $('add-id').value.trim(), title: $('add-title').value.trim(), role: $('add-role').value, wave: Number($('add-wave').value) || 1 }
+  const who = $('add-agent').value
+  if (!who) return toast('Escolha o agente da nova etapa', true)
+  const step = { id: $('add-id').value.trim(), title: $('add-title').value.trim(), wave: Number($('add-wave').value) || 1, ...(who === INLINE ? { mode: 'inline', role: 'builder' } : { agentName: who }) }
   if (await post({ type: 'add-step', step })) {
     $('add-id').value = ''
     $('add-title').value = ''
@@ -825,7 +983,10 @@ $('start-pending-cancel').onclick = () => sendTask({ cancel: true })
 
 window.addEventListener('hashchange', route)
 
-window.addEventListener('resize', () => S.run && renderJourney(S.run))
+window.addEventListener('resize', () => {
+  fitTeam()
+  if (S.run) renderJourney(S.run)
+})
 
 document.addEventListener('focusout', () => {
   setTimeout(() => {
@@ -835,17 +996,21 @@ document.addEventListener('focusout', () => {
 
 // ------------------------------------------------------------ animation
 
+/** The mascot's state for each pose of the journey. */
+const MOOD = { walk: 'work', work: 'work', wait: 'wait', win: 'done', fail: 'fail', idle: 'idle' }
+
 function frame(now) {
   const run = S.run
-  drawHead($('logo'), now)
-  draw($('rail-sprite'), S.sessions.some(s => isRunning(s) && s.run.running > 0) ? 'work' : 'idle', now)
-  drawAllHolos(now)
-  if (S.view === 'sessions' && !$('sessions-empty').hidden) draw($('empty-sessions-sprite'), 'idle', now)
-  if (S.view === 'flow' && !$('start').hidden) draw($('start-sprite'), 'wait', now)
-  if (S.view === 'flow' && !$('empty').hidden) draw($('empty-sprite'), 'wait', now)
+  const isBusy = S.sessions.some(s => isRunning(s) && s.run.running > 0)
+  agenxOn($('logo'), { state: 'idle' })
+  agenxOn($('rail-sprite'), { state: isBusy ? 'work' : 'idle' })
+  drawAllHolos()
+  if (S.view === 'sessions' && !$('sessions-empty').hidden) agenxOn($('empty-sessions-sprite'), { state: 'idle' })
+  if (S.view === 'flow' && !$('start').hidden) agenxOn($('start-sprite'), { state: 'wait' })
+  if (S.view === 'flow' && !$('empty').hidden) agenxOn($('empty-sprite'), { state: 'wait' })
   if (S.view === 'flow' && run && !$('content').hidden) {
     const p = pose(run, now)
-    draw($('ultron'), p, now)
+    agenxOn($('walker-mascot'), { state: MOOD[p] ?? 'idle' })
     const say = sayFor(run, p)
     if ($('walker-say').textContent !== say) {
       $('walker-say').textContent = say
@@ -860,9 +1025,13 @@ function frame(now) {
 
 async function start() {
   S.meta = await (await fetch('/api/meta')).json()
-  $('add-role').replaceChildren(...Object.entries(S.meta.roles).map(([k, r]) => opt(k, r.label, 'builder')))
   connectSessions()
   mountBrain({ toast })
+  mountTeam({
+    toast,
+    onApprove: () => post({ type: 'approve', revision: S.run?.revision }),
+    onShowFlow: () => (location.hash = `#/sessao/${encodeURIComponent(S.sid)}/fluxo`),
+  })
   route()
   // Relative times ("há 5 min") age even when nothing changes.
   setInterval(() => {

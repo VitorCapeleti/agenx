@@ -1,11 +1,11 @@
 {
-  "name": "ultron-orchestrator",
+  "name": "agenx",
   "owner": { "name": "VitorCapeleti" },
   "plugins": [
     {
-      "name": "ultron",
+      "name": "agenx",
       "source": "./",
-      "description": "Orquestrador /ultron: modelo e effort por etapa, aprovação, painel lateral e dashboard local"
+      "description": "Orquestrador /agenx: um time de agentes, cada etapa com o seu modelo e effort, aprovação, painel lateral e dashboard local"
     }
   ]
 }

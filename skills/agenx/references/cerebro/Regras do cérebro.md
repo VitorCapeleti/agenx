@@ -6,9 +6,9 @@ atualizado: {{date}}
 
 # Regras do cérebro
 
-Este cofre é a memória de longo prazo do Ultron. Ele guarda o que os repositórios não guardam: como um bug foi
+Este cofre é a memória de longo prazo do agenX. Ele guarda o que os repositórios não guardam: como um bug foi
 caçado, por que uma escolha venceu as outras, o que um conceito significa num projeto e como as peças se
-ligam. Fica só nesta máquina, em `~/.claude/ultron/cerebro/`, e abre também no Obsidian.
+ligam. Fica só nesta máquina, em `~/.claude/agenx/cerebro/`, e abre também no Obsidian.
 
 O índice é [[Cérebro]].
 
@@ -16,12 +16,13 @@ O índice é [[Cérebro]].
 
 | Onde | O que guarda |
 |---|---|
-| `<repo>/` | uma pasta por repositório em que o Ultron trabalhou |
+| `<repo>/` | uma pasta por repositório em que o agenX trabalhou |
 | `<repo>/Projetos/` | os hubs: a visão do repositório (o hub principal leva o nome do projeto) e de cada área que juntou três notas ou mais |
 | `<repo>/Bug/` | investigações de bugs, resolvidas ou não: `Bug <sintoma>` |
 | `<repo>/Conceitos/` | o que um conceito significa *neste* repositório |
 | `<repo>/Decisões/` | escolhas técnicas e o raciocínio: `Decisão <a escolha feita>` |
-| `<repo>/Agente revisor.md` | o agente revisor de PRs do repositório (papel e contexto) |
+| `<repo>/Agentes/` | os agentes do repositório (um por nota: papel, modelo/effort por complexidade, contexto), entre eles o `Revisor QA` das PRs |
+| `Agentes/` | os agentes que servem a qualquer repositório |
 | `Conceitos/` | entendimentos técnicos que valem para qualquer repositório |
 | `Insights/` | aprendizados de um repositório que servem a outros: `Insight <o aprendizado>` |
 | `Templates/` | o modelo de cada tipo de nota |

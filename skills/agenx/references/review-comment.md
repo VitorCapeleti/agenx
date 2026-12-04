@@ -1,6 +1,6 @@
 # Comentário de revisão de PR (QA): padrão do plugin
 
-Este é o padrão genérico. Para usar o padrão da sua equipe (regras da organização, checks obrigatórios, tom, idioma), crie `~/.claude/ultron/review-comment.md`: quando ele existe, a skill o usa no lugar deste (`REVIEW_COMMENT` em `<CLI> session`). O que é próprio de cada repositório vai no `## Contexto do repo` do agente do repo.
+Este é o padrão genérico. Para usar o padrão da sua equipe (regras da organização, checks obrigatórios, tom, idioma), crie `~/.claude/agenx/review-comment.md`: quando ele existe, a skill o usa no lugar deste (`REVIEW_COMMENT` em `<CLI> session`). O que é próprio de cada repositório vai no `## Contexto do repo` do agente do repo.
 
 ## 1. Estrutura
 

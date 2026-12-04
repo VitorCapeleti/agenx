@@ -1,13 +1,13 @@
-// The Cérebro tab: the Ultron's vault, Obsidian style. A tree on the left, the note in the middle (read,
+// The Cérebro tab: the agenX's vault, Obsidian style. A tree on the left, the note in the middle (read,
 // or edit the markdown), links, backlinks and tags on the right, a search, a graph, and a red hologram
-// while no note is open. The Ultron writes here during its flows; the tab follows along.
+// while no note is open. The agenX writes here during its flows; the tab follows along.
 import { drawBrainHolo } from './brain-holo.js'
 import { blocks, sectionId, splitFrontmatter } from './markdown.js'
 
 const $ = id => document.getElementById(id)
-const STORE = 'ultron.brain.open'
+const STORE = 'agenx.brain.open'
 const POLL_MS = 4000
-const TIPO_COLOR = { hub: '#e1263b', bug: '#f2b84b', decisao: '#8f9bff', conceito: '#5fd0c5', insight: '#d58cff', agente: '#c9d1dc', regras: '#8b94a7' }
+const TIPO_COLOR = { hub: '#9b6bff', bug: '#f2b84b', decisao: '#8f9bff', conceito: '#5fd0c5', insight: '#d58cff', agente: '#e8dccb', regras: '#8b94a7' }
 
 const B = {
   isMounted: false,
@@ -41,7 +41,7 @@ function el(tag, props = {}, ...children) {
     else if (k in node && typeof v !== 'string') node[k] = v
     else node.setAttribute(k, v === true ? '' : v)
   }
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c))
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c))
   return node
 }
 
@@ -599,7 +599,7 @@ function loop() {
   B.raf = requestAnimationFrame(tick)
 }
 
-/** The Ultron writes during its flows: refresh the tree, and the open note when it is only being read. */
+/** The agenX writes during its flows: refresh the tree, and the open note when it is only being read. */
 async function poll() {
   if (!B.isVisible) return
   const before = B.note ? B.mtimes?.[B.note.path] : null
@@ -638,7 +638,7 @@ export function mountBrain({ toast }) {
     B.isEditing = true
     renderNote()
   })
-  // Leaving the editor shows the note as it is on disk now (the Ultron may have written meanwhile).
+  // Leaving the editor shows the note as it is on disk now (the agenX may have written meanwhile).
   $('brain-cancel').addEventListener('click', () => openNote(B.note.path))
   $('brain-save').addEventListener('click', save)
   $('brain-reload').addEventListener('click', reloadFromDisk)
