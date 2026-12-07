@@ -534,6 +534,7 @@ export const register: Register = on => {
           type: 'agent-end',
           agentId: e.agentId,
           isOk: e.reason === 'answer',
+          report: e.answer,
           usage: u ? { input: u.input_tokens, output: u.output_tokens, cacheRead: u.cache_read_input_tokens, cacheWrite: u.cache_creation_input_tokens } : undefined,
         })
       }

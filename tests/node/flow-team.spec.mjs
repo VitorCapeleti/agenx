@@ -114,6 +114,30 @@ test('an agent’s actions are kept as its thoughts: one line per change, at mos
   assert.equal(run.steps[0].log.at(-1).text, 'rodando teste 249')
 })
 
+test('the report an agent hands back when it finishes stays on its step, for its DM', () => {
+  const run = planned([
+    { id: 'api', title: 'API', role: 'builder', wave: 1, agent: agent('Dev') },
+    { id: 'qa', title: 'QA', role: 'tester', wave: 1, agent: agent('QA') },
+  ])
+  apply(run, { type: 'approve' }, 3)
+  for (const [i, id] of ['api', 'qa'].entries()) {
+    apply(run, { type: 'agent-start', stepId: id, toolUseId: `t${i}` }, 4)
+    apply(run, { type: 'agent-bind', toolUseId: `t${i}`, agentId: `a${i}` }, 4)
+  }
+  apply(run, { type: 'agent-end', agentId: 'a0', isOk: true, report: '  ## Relatório\n\nRota /health criada em src/routes.\u0007\n' }, 20)
+  assert.deepEqual(run.steps[0].report, { text: '## Relatório\n\nRota /health criada em src/routes.', at: 20, isOk: true })
+  assert.equal(run.steps[0].status, 'done')
+  apply(run, { type: 'agent-end', agentId: 'a1', isOk: false, report: 'x'.repeat(25_000) }, 30)
+  assert.equal(run.steps[1].report.isOk, false)
+  assert.ok(run.steps[1].report.text.length < 20_100 && run.steps[1].report.text.endsWith('…(relatório cortado)'))
+  const quiet = planned([{ id: 'api', title: 'API', role: 'builder', wave: 1, agent: agent('Dev') }])
+  apply(quiet, { type: 'approve' }, 3)
+  apply(quiet, { type: 'agent-start', stepId: 'api', toolUseId: 't1' }, 4)
+  apply(quiet, { type: 'agent-bind', toolUseId: 't1', agentId: 'a1' }, 4)
+  apply(quiet, { type: 'agent-end', agentId: 'a1', isOk: true, report: '   ' }, 5)
+  assert.equal(quiet.steps[0].report, undefined, 'an empty answer leaves no report')
+})
+
 test('another agent for a step brings its role and its band, and a hand-picked tier unpins', () => {
   const run = planned([{ id: 'api', title: 'API', role: 'builder', wave: 1, agent: agent('Dev') }])
   assert.equal(apply(run, { type: 'edit-step', stepId: 'api', patch: { model: 'opus' } }, 3).ok, true)

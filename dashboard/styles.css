@@ -4793,3 +4793,32 @@ textarea:focus {
     animation: none;
   }
 }
+
+/* An agent's report when it finishes a step: its last word in its DM, the whole report folded inside. */
+.tm-report {
+  border-left: 3px solid var(--ok);
+}
+.tm-report.is-fail {
+  border-left-color: var(--accent);
+}
+.tm-report-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+.tm-report.is-fail .tm-report-tag {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.tm-report .tm-fold {
+  margin-top: 8px;
+}
+.tm-report-md {
+  max-height: 420px;
+  overflow: auto;
+  padding: 4px 2px 2px;
+  overflow-wrap: anywhere;
+}

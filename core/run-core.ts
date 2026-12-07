@@ -272,6 +272,7 @@ const MAX_EVENTS = 200
 const MAX_ACKS = 100
 /** Actions kept per step for its agent's DM. */
 const MAX_LOG = 200
+const MAX_REPORT = 20_000
 
 export const isTerminal = (s: RunStatus) => s === 'done' || s === 'failed' || s === 'cancelled'
 
@@ -849,6 +850,8 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       if (!step) return { ok: true }
       step.usage = cmd.usage
       step.activity = undefined
+      const report = typeof cmd.report === 'string' ? cmd.report.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]+/g, '').trim() : ''
+      if (report) step.report = { text: report.length > MAX_REPORT ? `${report.slice(0, MAX_REPORT)}\n\n…(relatório cortado)` : report, at: now, isOk: cmd.isOk === true }
       if (step.status === 'running') setStatus(run, step, cmd.isOk ? 'done' : 'failed', now)
       log(run, by, `${step.id} terminou${cmd.isOk ? '' : ' com erro'}`)
       return { ok: true }

@@ -4,6 +4,7 @@
 
 import { agenxCanvas } from './agenx.js'
 import { botSvg, teamColors } from './bots.js'
+import { blocks } from './markdown.js'
 
 const $ = id => document.getElementById(id)
 
@@ -395,9 +396,40 @@ function thoughtItem(name, group, isLive) {
   )
 }
 
-/** An agent's DM: the person's and its messages, with its actions between them as its thoughts. */
+/** The first line of a report that says something, without markdown marks. */
+function leadOf(text) {
+  const lines = String(text)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .split('\n')
+    .map(l => l.replace(/^(\s*([#>*+-]+|\d+[.)])\s+)+/, '').replace(/[*_`]/g, '').trim())
+    .filter(l => l && !/^relat[óo]rio( final)?:?$/i.test(l))
+  const first = lines[0] ?? ''
+  return first.length > 240 ? `${first.slice(0, 237)}…` : first
+}
+
+/** The agent's last word on a step: that it finished, what it did in a line, and its whole report to open. */
+function reportItem(name, step) {
+  const r = step.report
+  const lead = leadOf(r.text)
+  const lines = r.text.split('\n').length
+  return el(
+    'div',
+    { class: 'tm-row tm-report-row' },
+    face(name, 34),
+    el(
+      'div',
+      { class: `tm-bubble tm-report${r.isOk ? '' : ' is-fail'}` },
+      el('div', { class: 'tm-by' }, el('strong', {}, name), tierChip(step), el('span', { class: 'tm-report-tag' }, r.isOk ? '✓ terminou' : '✕ terminou com erro'), el('time', {}, time(r.at))),
+      el('div', { class: 'tm-text' }, el('b', {}, step.title), lead ? ` · ${lead}` : ''),
+      fold(`report:${step.id}:${r.at}`, false, [el('b', {}, 'relatório completo'), ` · ${lines} ${lines === 1 ? 'linha' : 'linhas'}`], el('div', { class: 'md tm-report-md' }, blocks(r.text))),
+    ),
+  )
+}
+
+/** An agent's DM: the person's and its messages, with its actions between them as its thoughts and its report at the end of each step. */
 function dmItems(name) {
-  const msgs = inThread(name).filter(m => !m.answer).map(m => ({ at: m.at, msg: m, node: () => (m.ask ? askCard(m) : bubble(m)) }))
+  const reports = isAgent(name) ? (T.run?.steps ?? []).filter(s => s.agent?.name === name && s.report).map(s => ({ at: s.report.at, node: () => reportItem(name, s) })) : []
+  const msgs = [...inThread(name).filter(m => !m.answer).map(m => ({ at: m.at, msg: m, node: () => (m.ask ? askCard(m) : bubble(m)) })), ...reports].sort((a, b) => a.at - b.at)
   const acts = isAgent(name) ? actionsOf(name) : []
   const out = []
   let i = 0

@@ -50,6 +50,8 @@ export type Step = {
   activity?: { text: string; at: number }
   /** Every action the step's agent took (its tool calls, one line each), oldest first: its DM shows them as its thoughts. */
   log?: { text: string; at: number }[]
+  /** The report the agent handed back when it finished, as it wrote it (cut past 20 000 characters). */
+  report?: { text: string; at: number; isOk: boolean }
 }
 
 export type RunEvent = { at: number; by: string; text: string }
@@ -183,7 +185,7 @@ export type Command = { id?: string; at?: number; by?: string } & (
   /** What a step's agent is doing, from its tool calls (the mod raises it). */
   | { type: 'agent-activity'; agentId: string; text: string }
   | { type: 'agent-bind'; toolUseId: string; agentId: string }
-  | { type: 'agent-end'; agentId: string; isOk: boolean; usage?: Usage }
+  | { type: 'agent-end'; agentId: string; isOk: boolean; usage?: Usage; report?: string }
   | { type: 'finish'; status?: 'done' | 'failed'; summary?: string }
   /** An agent's default for a band changed (saved from the dashboard): its steps and its proposal follow. */
   | { type: 'agent-base'; name: string; band: Band; base: Tier }
