@@ -7,13 +7,13 @@ import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { EFFORTS, FLOW_MODES, FLOW_MODE_PT, MODELS, PLAYBOOKS, PROFILES, ROLES, TIER_WEIGHT, defaultsFor, parseFlowMode } from '../core/run-core.ts'
-import { HOME, listRuns, modAlive, paths, readAgent, readConfig, readJson, readRun, submit, writeJsonAtomic } from '../bin/lib/store.mjs'
+import { HOME, ensureConfig, listRuns, modAlive, paths, readAgent, readConfig, readJson, readRun, submit, writeJsonAtomic } from '../bin/lib/store.mjs'
 import { cleanTask, isBusy, listSessions, openInTerminal, queueTask, readSession, taskFile } from '../bin/lib/sessions.mjs'
 import * as brain from '../bin/lib/brain.mjs'
 import { createApprovedAgents } from '../bin/lib/agents.mjs'
 import { resolveStepAgent, saveAgentDefault, teamFor } from '../bin/lib/team-flow.mjs'
 import { CHAT_PERSON, CHAT_AGENX } from '../core/run-core.ts'
-import { CANAL, agentsOf, answerAsk, chatFile, isWorking, mentions, participants, postChat, readChat } from '../bin/lib/chat.mjs'
+import { CANAL, agentsOf, answerAsk, chatFile, isWorking, mentions, participants, postChat, readChat, readMirror, mirrorFile } from '../bin/lib/chat.mjs'
 
 const DIR = dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.AGENX_PORT) || Number(readConfig().port) || 4477
@@ -152,16 +152,18 @@ function meta() {
 }
 
 /** The chat's last messages: the page shows these and asks for no more. */
-const CHAT_SHOWN = 500
+const CHAT_SHOWN = 800
 
 function snapshot(sid) {
   const run = readRun(sid)
   const agent = run?.agent ? readAgent(run.agent) : null
+  const mirror = run ? readMirror(sid) : { messages: [], acts: [], isBusy: false }
   return {
-    run,
+    // The terminal mirrored into the DMs rides along: the agenX's thoughts on the run, the messages in the chat.
+    run: run && { ...run, agenxLog: mirror.acts.slice(-300), agenxBusy: mirror.isBusy },
     isAlive: modAlive(sid),
     agent: agent && { name: agent.name, repo: agent.repo },
-    chat: run && run.revision > 0 ? readChat(sid).slice(-CHAT_SHOWN) : [],
+    chat: run && run.revision > 0 ? [...readChat(sid), ...mirror.messages].sort((a, b) => a.at - b.at).slice(-CHAT_SHOWN) : [],
     participants: run ? participants(run) : [],
   }
 }
@@ -226,7 +228,7 @@ function stream(req, res, sid) {
   const send = () => {
     let stamp = ''
     try {
-      stamp = `${statSync(paths(sid).run).mtimeMs}:${modAlive(sid)}:${mtimeOf(chatFile(sid))}`
+      stamp = `${statSync(paths(sid).run).mtimeMs}:${modAlive(sid)}:${mtimeOf(chatFile(sid))}:${mtimeOf(mirrorFile(sid))}`
     } catch {
       stamp = `none:${modAlive(sid)}`
     }
@@ -280,6 +282,20 @@ async function brainApi(req, res, url, path) {
   return json(res, 404, { error: 'não encontrado' })
 }
 
+/** The defaults the gear in the icon bar shows and changes: the profile and the mode of the next tasks. */
+async function configApi(req, res) {
+  const view = c => ({ profile: c.profile, mode: c.mode === 'auto' || FLOW_MODES.includes(c.mode) ? c.mode : 'auto' })
+  if (req.method === 'GET') return json(res, 200, view(readConfig()))
+  if (req.method !== 'POST') return json(res, 405, { error: 'método não permitido' })
+  if (!isTrusted(req)) return json(res, 403, { error: 'origem não permitida' })
+  const input = await readBody(req)
+  if (!input || typeof input !== 'object') return json(res, 400, { error: 'JSON inválido' })
+  if (input.profile != null && !PROFILES.includes(input.profile)) return json(res, 400, { error: 'perfil inválido' })
+  if (input.mode != null && input.mode !== 'auto' && !FLOW_MODES.includes(input.mode)) return json(res, 400, { error: 'modo inválido' })
+  const { config } = ensureConfig(input.profile ?? undefined, input.mode ?? undefined)
+  return json(res, 200, { ok: true, config: view(config) })
+}
+
 const server = createServer(async (req, res) => {
   lastSeen = Date.now()
   const url = new URL(req.url ?? '/', `http://127.0.0.1:${PORT}`)
@@ -298,6 +314,7 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === 'GET' && path === '/api/health') return json(res, 200, { app: 'agenx', pid: process.pid, port: PORT })
     if (req.method === 'GET' && path === '/api/meta') return json(res, 200, meta())
+    if (path === '/api/config') return configApi(req, res)
     if (req.method === 'GET' && path === '/api/runs') return json(res, 200, { runs: listRuns() })
     if (req.method === 'GET' && path === '/api/sessions') return json(res, 200, { sessions: currentSessions() })
     if (req.method === 'GET' && path === '/api/sessions/stream') return streamSessions(req, res)

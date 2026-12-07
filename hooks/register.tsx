@@ -42,6 +42,35 @@ let inboxStamp = ''
 const lastActivity = new Map<string, string>()
 /** One chat delivery at a time per agent, so a message never reaches it twice. */
 const delivering = new Map<string, Promise<unknown>>()
+/** The mirror file is this mod's alone; one write at a time. */
+let mirroring: Promise<unknown> = Promise.resolve()
+let mirrorSeq = 0
+const MAX_MIRROR = 4000
+const PERSON = 'Você'
+const AGENX = 'agenX'
+
+/**
+ * The terminal, mirrored into the DMs: `runs/<sid>/mirror.jsonl` holds what the agenX and the agents
+ * write between their actions, what the person types in the terminal, the agenX's actions and whether
+ * it is mid-turn. Only this mod writes it (the CLI keeps chat.jsonl); the dashboard reads both.
+ */
+function mirror($: EngineInterface, entry: Record<string, unknown>): Promise<unknown> {
+  const job = mirroring.then(async () => {
+    if (!paths) return
+    const file = `${paths.dir}/mirror.jsonl`
+    const at = await $.clock.now()
+    const line = JSON.stringify({ at, ...entry, ...('text' in entry && 'from' in entry ? { id: `m-${at}-${++mirrorSeq}`, mirror: true } : {}) })
+    const old = (await $.fs.read(file).catch(() => '')).split('\n').filter(Boolean)
+    const lines = [...old, line].slice(-MAX_MIRROR)
+    await $.fs.write(file, `${lines.join('\n')}\n`)
+  })
+  mirroring = job.catch(() => null)
+  return job
+}
+
+/** A message in someone's DM, as the terminal showed it. */
+const mirrorSay = ($: EngineInterface, from: string, thread: string, text: string) =>
+  mirror($, { from, to: [from === PERSON ? thread : PERSON], thread, text: text.trim().slice(0, 20_000) })
 
 const slash = (p: string) => p.replace(/\\/g, '/')
 
@@ -434,6 +463,9 @@ export const register: Register = on => {
     if (!e.isMeta && (e.origin.kind === 'composer' || e.origin.kind === 'bridge')) heardAt = await $.clock.now()
     await followSession($).catch(() => {})
     if (e.command && isAgenxSkill(e.command.name) && !(await isActive($))) await activate($)
+    // What the person types in the terminal shows in the agenX's DM; the mod's own notes stay out.
+    const typed = e.text.trim()
+    if (!e.isMeta && (e.origin.kind === 'composer' || e.origin.kind === 'bridge') && typed && !typed.startsWith('[agenx]') && (await isActive($))) void mirrorSay($, PERSON, AGENX, typed).catch(() => null)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -526,6 +558,8 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
+    // The agenX's turn is over: its thoughts in its DM stop showing live.
+    if (!e.agentId && paths && (await isActive($))) void mirror($, { busy: false }).catch(() => null)
     if (e.agentId && (await isActive($))) {
       const run = await read($, runAtom)
       if (run?.steps.some(s => s.agentId === e.agentId)) {
@@ -548,6 +582,14 @@ export const register: Register = on => {
   // input stays as it came, so auto mode has nothing to refuse.
   on('tool.call', async ($, e, next) => {
     const agentId = e.agentId
+    if (!agentId && paths && (await isActive($))) {
+      // The agenX's own actions: its thoughts in its DM.
+      const text = activityOf(e.tool, e as unknown as Record<string, unknown>)
+      if (text && lastActivity.get(AGENX) !== text) {
+        lastActivity.set(AGENX, text)
+        void mirror($, { act: text }).catch(() => null)
+      }
+    }
     if (!agentId || !paths || !(await isActive($))) return next(e)
     const run = await read($, runAtom)
     const step = run?.steps.find(s => s.agentId === agentId && s.status === 'running')
@@ -561,6 +603,29 @@ export const register: Register = on => {
     if (r.deny !== undefined || !step.agent) return r
     const news = await chatNews($, step.agent.name).catch(() => null)
     return news ? { ...r, context: [...(r.context ?? []), news] } : r
+  }).catch(($, e, next) => next(e))
+
+  // What the agenX writes in the terminal, and what an agent writes between its actions, become their
+  // messages in their DMs. An agent's last answer is its report to the agenX: it stays out.
+  on('turn.step', async function* ($, e, next) {
+    const r = yield* next(e)
+    try {
+      const text = r.answer.trim()
+      if (text && paths && (await isActive($))) {
+        if (!e.agentId) void mirrorSay($, AGENX, AGENX, text).catch(() => null)
+        else if (r.toolUses.length > 0) {
+          const step = (await read($, runAtom))?.steps.find(s => s.agentId === e.agentId)
+          if (step?.agent) void mirrorSay($, step.agent.name, step.agent.name, text).catch(() => null)
+        }
+      }
+    } catch {}
+    return r
+  })
+
+  // Whether the agenX is mid-turn: its thoughts show live while it is.
+  on('turn.start', async ($, e, next) => {
+    if (!e.agentId && paths && (await isActive($))) void mirror($, { busy: true }).catch(() => null)
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   // ------------------------------------------------------------ the pane

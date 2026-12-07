@@ -277,7 +277,7 @@ test('an agent’s tool call becomes its activity line while its step runs', () 
 
 test('a DM to the agenX, or to an agent that is not working, tells the session how to answer', () => {
   const r = newRun('s', 1)
-  assert.match(apply(r, { type: 'chat-note', text: 'oi', thread: 'agenX' }, 2).notify, /DM do usuário para você.*chat send --as agenX --dm agenX/)
+  assert.match(apply(r, { type: 'chat-note', text: 'oi', thread: 'agenX' }, 2).notify, /DM do usuário para você.*Responda normalmente: o que você escreve aqui aparece sozinho na DM/)
   assert.match(apply(r, { type: 'chat-note', text: 'e o teste?', thread: 'QA' }, 3).notify, /DM do usuário para QA, que não está trabalhando agora: "e o teste\?".*--dm "QA"/)
   const team = teamBlock({ name: 'Dev', file: 'C:/b/Dev.md', cli: 'C:/p/agenx.mjs', sessionId: 's1', team: ['Dev'] })
   assert.match(team, /chat send --as "Dev" --dm "Dev" --session s1/)

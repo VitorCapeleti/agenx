@@ -288,7 +288,8 @@ function bubble(m, small = false) {
       'div',
       { class: `tm-bubble${m.from === AGENX ? ' is-agenx' : ''}` },
       el('div', { class: 'tm-by' }, el('strong', {}, m.from), small ? null : tierChip(step), to.length && threadOf(m) === CANAL ? el('span', { class: 'tm-to' }, `→ ${to.join(', ')}`) : null, el('time', {}, time(m.at))),
-      el('div', { class: 'tm-text' }, body(m.text)),
+      // What came from the terminal keeps its formatting.
+      m.mirror ? el('div', { class: 'tm-text md' }, blocks(m.text)) : el('div', { class: 'tm-text' }, body(m.text)),
     ),
   )
 }
@@ -366,6 +367,11 @@ function talkItem(group, hasNew) {
 }
 
 /** Every action an agent took in this run (its tool calls), oldest first, with the step it was on. */
+/** The agenX's actions in the session (the terminal, mirrored): its thoughts in its DM. */
+function agenxActs() {
+  return (T.run?.agenxLog ?? []).map(l => ({ ...l, step: null }))
+}
+
 function actionsOf(name) {
   return (T.run?.steps ?? [])
     .filter(s => s.agent?.name === name)
@@ -396,41 +402,10 @@ function thoughtItem(name, group, isLive) {
   )
 }
 
-/** The first line of a report that says something, without markdown marks. */
-function leadOf(text) {
-  const lines = String(text)
-    .replace(/```[\s\S]*?```/g, ' ')
-    .split('\n')
-    .map(l => l.replace(/^(\s*([#>*+-]+|\d+[.)])\s+)+/, '').replace(/[*_`]/g, '').trim())
-    .filter(l => l && !/^relat[óo]rio( final)?:?$/i.test(l))
-  const first = lines[0] ?? ''
-  return first.length > 240 ? `${first.slice(0, 237)}…` : first
-}
-
-/** The agent's last word on a step: that it finished, what it did in a line, and its whole report to open. */
-function reportItem(name, step) {
-  const r = step.report
-  const lead = leadOf(r.text)
-  const lines = r.text.split('\n').length
-  return el(
-    'div',
-    { class: 'tm-row tm-report-row' },
-    face(name, 34),
-    el(
-      'div',
-      { class: `tm-bubble tm-report${r.isOk ? '' : ' is-fail'}` },
-      el('div', { class: 'tm-by' }, el('strong', {}, name), tierChip(step), el('span', { class: 'tm-report-tag' }, r.isOk ? '✓ terminou' : '✕ terminou com erro'), el('time', {}, time(r.at))),
-      el('div', { class: 'tm-text' }, el('b', {}, step.title), lead ? ` · ${lead}` : ''),
-      fold(`report:${step.id}:${r.at}`, false, [el('b', {}, 'relatório completo'), ` · ${lines} ${lines === 1 ? 'linha' : 'linhas'}`], el('div', { class: 'md tm-report-md' }, blocks(r.text))),
-    ),
-  )
-}
-
-/** An agent's DM: the person's and its messages, with its actions between them as its thoughts and its report at the end of each step. */
+/** An agent's DM: the person's and its messages, with its actions between them as its thoughts. */
 function dmItems(name) {
-  const reports = isAgent(name) ? (T.run?.steps ?? []).filter(s => s.agent?.name === name && s.report).map(s => ({ at: s.report.at, node: () => reportItem(name, s) })) : []
-  const msgs = [...inThread(name).filter(m => !m.answer).map(m => ({ at: m.at, msg: m, node: () => (m.ask ? askCard(m) : bubble(m)) })), ...reports].sort((a, b) => a.at - b.at)
-  const acts = isAgent(name) ? actionsOf(name) : []
+  const msgs = inThread(name).filter(m => !m.answer).map(m => ({ at: m.at, msg: m, node: () => (m.ask ? askCard(m) : bubble(m)) }))
+  const acts = isAgent(name) ? actionsOf(name) : name === AGENX ? agenxActs() : []
   const out = []
   let i = 0
   let j = 0
@@ -442,7 +417,8 @@ function dmItems(name) {
     const group = []
     while (j < acts.length && (i >= msgs.length || acts[j].at < msgs[i].at)) group.push(acts[j++])
     const isLast = i >= msgs.length && j >= acts.length
-    const isLive = isLast && group.at(-1).step.status === 'running'
+    const tail = group.at(-1)
+    const isLive = isLast && (tail.step ? tail.step.status === 'running' : Boolean(T.run?.agenxBusy))
     out.push({ at: group[0].at, node: () => thoughtItem(name, group, isLive) })
   }
   return out

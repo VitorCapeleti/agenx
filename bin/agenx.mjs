@@ -10,7 +10,7 @@ import { AGENT_NAME, AGENT_REPO, BANDS, CHAT_PERSON, CHAT_AGENX, EFFORTS, brainF
 import { HOME, agentFile, enqueue, ensureConfig, listAgents, migrateAgents, modAlive, readAgent, readConfig, readJson, readRun, submit } from './lib/store.mjs'
 import { BRAIN_DIR, ensureAgentRepos, ensureBrain, ensureRepo, findNote, search as searchBrain, section } from './lib/brain.mjs'
 import { agentRel, createApprovedAgents, findAgent, listBrainAgents, migrateReviewers, sessionStartedAt, stepAgentFor, syncNative, teamReport } from './lib/agents.mjs'
-import { ASK_DEFAULT_S, agentsOf, answerAsk, answerOf, askChat, canonical, chatText, handoffIfSilent, inbox, parseOptions, participants, postChat, readChat } from './lib/chat.mjs'
+import { ASK_DEFAULT_S, agentsOf, answerAsk, answerOf, askChat, canonical, chatText, handoffIfSilent, inbox, recapIfSilent, parseOptions, participants, postChat, readChat } from './lib/chat.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const AGENT_TEMPLATE = join(ROOT, 'skills', 'agenx', 'references', 'agent-template.md')
@@ -432,6 +432,8 @@ switch (command) {
     const done = status === 'done' ? r.run.steps.find(s => s.id === stepId) : null
     const said = done ? handoffIfSilent(session(), r.run, done) : null
     if (said) console.log(`Passagem no canal (${done.agent.name} não avisou): ${said.text}`)
+    const told = done ? recapIfSilent(session(), done) : null
+    if (told) console.log(`Resumo na DM de ${done.agent.name} (ele não escreveu lá): ${told.text}`)
     const left = r.run.steps.filter(s => s.status === 'pending' || s.status === 'running').length
     console.log(left ? `${left} etapa(s) por terminar.` : 'Todas as etapas terminaram: rode `finish`.')
     break

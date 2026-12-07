@@ -1,6 +1,6 @@
 {
   "name": "agenx",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Orquestrador /agenx: escolhe modelo e effort por etapa, pede aprovação e mostra a jornada num painel lateral e num dashboard local",
   "author": { "name": "VitorCapeleti", "url": "https://github.com/VitorCapeleti" },
   "homepage": "https://github.com/VitorCapeleti/agenx",

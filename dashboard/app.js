@@ -394,8 +394,100 @@ function renderLists() {
     $('finished-caption').textContent = finished.length ? `${finished.length} sessão(ões) encerrada(s) em que o agenX trabalhou` : ''
   }
   $('rail-list').replaceChildren(...running.map(s => sessionCard(s, 'rail')))
+  renderNavPops(active, finished, running)
   $('rail-empty').hidden = running.length > 0
 }
+
+/** The card each tab shows on hover in the icon bar: its name and its sessions, each a link. */
+function navRows(list, max = 7) {
+  const rows = list.slice(0, max).map(s =>
+    el(
+      'a',
+      { class: 'navpop-row', href: `#/sessao/${encodeURIComponent(s.sessionId)}`, style: `--ai:${s.ai?.color ?? NEUTRAL}` },
+      el('span', { class: 'dot' }),
+      el('span', { class: 'name' }, nameOf(s)),
+      isRunning(s) ? el('span', { class: 'tag is-run' }, 'fluxo') : s.branch ? el('span', { class: 'tag' }, s.branch) : null,
+    ),
+  )
+  if (list.length > max) rows.push(el('div', { class: 'navpop-more' }, `e mais ${list.length - max}`))
+  return rows
+}
+
+function renderNavPops(active, finished, running) {
+  for (const [id, n] of [['count-alive', active.length], ['count-done', finished.length]]) $(id).toggleAttribute('data-zero', n === 0)
+  $('pop-sessions-meta').textContent = active.length ? `${active.length} aberta(s) · ${running.length} com fluxo` : ''
+  $('pop-sessions').replaceChildren(...(active.length ? navRows(active) : [el('div', { class: 'navpop-note' }, 'Nenhuma sessão aberta')]))
+  $('pop-finished-meta').textContent = finished.length ? `${finished.length}` : ''
+  $('pop-finished').replaceChildren(...(finished.length ? navRows(finished) : [el('div', { class: 'navpop-note' }, 'Nada encerrado ainda')]))
+  $('pop-brain').replaceChildren(el('div', { class: 'navpop-note' }, 'As notas, os agentes e o grafo do cérebro'))
+}
+
+// ------------------------------------------------------------ settings, behind the gear
+
+const CONFIG = { profile: null, mode: null }
+
+async function loadConfig() {
+  try {
+    Object.assign(CONFIG, await (await fetch('/api/config')).json())
+  } catch {}
+  renderSettings()
+}
+
+function renderSettings() {
+  const seg = (box, items, current, key) =>
+    $(box).replaceChildren(
+      ...items.map(([value, label]) =>
+        el('button', { type: 'button', role: 'radio', 'aria-checked': String(current === value), class: current === value ? 'on' : '', onclick: () => saveConfig({ [key]: value }) }, label),
+      ),
+    )
+  seg('set-profile', (S.meta?.profiles ?? ['economia', 'equilibrado', 'qualidade']).map(p => [p, p]), CONFIG.profile, 'profile')
+  seg('set-mode', [['auto', 'auto'], ...(S.meta?.flowModes ?? []).map(m => [m, S.meta.flowModeLabels?.[m] ?? m])], CONFIG.mode, 'mode')
+}
+
+async function saveConfig(patch) {
+  try {
+    const r = await (await fetch('/api/config', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })).json()
+    if (r.error) return toast(r.error, true)
+    Object.assign(CONFIG, r.config)
+    renderSettings()
+    toast('Configuração salva')
+  } catch (err) {
+    toast(String(err), true)
+  }
+}
+
+function openSettings(isOpen) {
+  $('settings').hidden = !isOpen
+  $('settings-btn').setAttribute('aria-expanded', String(isOpen))
+  if (isOpen) loadConfig()
+}
+$('settings-btn').onclick = e => {
+  e.stopPropagation()
+  openSettings($('settings').hidden)
+}
+$('settings-close').onclick = () => openSettings(false)
+document.addEventListener('click', e => {
+  if (!$('settings').hidden && !e.target.closest('#settings')) openSettings(false)
+})
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('settings').hidden) openSettings(false)
+})
+
+// ------------------------------------------------------------ the running column folds away
+
+const RAIL_KEY = 'agenx.rail'
+function foldRail(isOff) {
+  document.querySelector('.layout').classList.toggle('rail-off', isOff)
+  $('rail-toggle').title = isOff ? 'Mostrar os fluxos em execução' : 'Recolher'
+  $('rail-toggle').setAttribute('aria-label', $('rail-toggle').title)
+  try {
+    localStorage.setItem(RAIL_KEY, isOff ? 'off' : 'on')
+  } catch {}
+}
+$('rail-toggle').onclick = () => foldRail(!document.querySelector('.layout').classList.contains('rail-off'))
+try {
+  foldRail(localStorage.getItem(RAIL_KEY) === 'off')
+} catch {}
 
 /** The flow screen's header: which AI, which session, where, and whether it is open. */
 function renderSessionHead() {
@@ -548,6 +640,8 @@ function renderPills() {
   const live = $('live')
   live.textContent = S.isLive ? '● ao vivo' : '● offline'
   live.className = `pill ${S.isLive ? 'pill-ok' : 'pill-muted'}`
+  $('live-dot').classList.toggle('is-on', S.isLive)
+  $('settings-btn').title = S.isLive ? 'Configurações · ao vivo' : 'Configurações · offline'
   const alive = $('alive')
   alive.textContent = S.isAlive ? 'sessão aberta' : 'sessão encerrada'
   alive.className = `pill ${S.isAlive ? 'pill-ok' : 'pill-warn'}`

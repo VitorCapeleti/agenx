@@ -96,6 +96,8 @@ test('the team block tells the agent news comes by itself and how to hand over i
   assert.match(block, /chegam sozinhas, num lembrete logo depois de uma ação sua/)
   assert.match(block, /quem vem depois: QA/)
   assert.match(block, /chat send --as "Dev" --to "QA" --session s1 "Terminei <a etapa>: <o que entreguei e onde>\. @QA,/)
+  assert.match(block, /conversa de WhatsApp entre colegas/)
+  assert.match(block, /primeiro conte na sua DM.*chat send --as "Dev" --dm "Dev" --session s1 "<mensagem>".*depois avise no canal/)
   assert.doesNotMatch(block.trimEnd(), /\n/)
   const last = teamBlock({ name: 'QA', file: 'C:/b/QA.md', cli: 'C:/p/agenx.mjs', sessionId: 's1', team: ['Dev', 'QA'] })
   assert.match(last, /você é o último: avise o agenX/)
@@ -186,12 +188,19 @@ test('a finished step whose agent kept quiet gets its handoff from the agenX, on
   cli(sid, ['step', 'api', 'running'])
   const out = cli(sid, ['step', 'api', 'done', '--note', 'rota /health pronta'])
   assert.match(out, /Passagem no canal \(Dev não avisou\): Dev terminou "API": rota \/health pronta\. @QA, é a sua vez\./)
-  assert.doesNotMatch(cli(sid, ['step', 'api', 'done']), /Passagem/)
+  assert.match(out, /Resumo na DM de Dev \(ele não escreveu lá\): Dev terminou "API" e não passou aqui pra contar, então conto eu: rota \/health pronta\./)
+  assert.doesNotMatch(cli(sid, ['step', 'api', 'done']), /Passagem|Resumo na DM/)
   cli(sid, ['step', 'qa', 'running'])
   cli(sid, ['chat', 'send', '--as', 'QA', '--to', 'agenX', 'Terminei os testes. @agenX, tudo verde.'])
-  assert.doesNotMatch(cli(sid, ['step', 'qa', 'done', '--note', 'ok']), /Passagem/)
+  cli(sid, ['chat', 'send', '--as', 'QA', '--dm', 'QA', 'Rodei a suíte toda e passou, até o /health sem token.'])
+  assert.doesNotMatch(cli(sid, ['step', 'qa', 'done', '--note', 'ok']), /Passagem|Resumo na DM/)
   const chat = readFileSync(join(HOME, 'runs', sid, 'chat.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l))
-  assert.deepEqual(chat.map(m => [m.from, m.to.join(','), m.handoff ?? null]), [['agenX', 'QA', 'api'], ['QA', 'agenX', null]])
+  assert.deepEqual(chat.map(m => [m.from, m.thread ?? 'canal', m.to.join(','), m.handoff ?? m.recap ?? null]), [
+    ['agenX', 'canal', 'QA', 'api'],
+    ['agenX', 'Dev', 'Você', 'api'],
+    ['QA', 'canal', 'agenX', null],
+    ['QA', 'QA', 'Você', null],
+  ])
 })
 
 // ---------------------------------------------------------------- the dashboard
@@ -226,4 +235,44 @@ test('the Fluxo tab lists the team, gives a step an agent by name and saves a ti
 
 test('a plan can still be validated from the core with steps that have no agent (old runs keep working)', () => {
   assert.deepEqual(validatePlan({ goal: 'g', playbook: 'p', steps: [{ id: 'a', title: 'A', role: 'builder' }] }).errors, [])
+})
+
+test('the dashboard shows the terminal mirrored into the DMs, beside the chat the CLI keeps', async () => {
+  const sid = 's-mirror'
+  cli(sid, ['plan'], plan([{ id: 'api', title: 'API', agentName: 'Dev', wave: 1 }]))
+  cli(sid, ['chat', 'send', '--as', 'agenX', 'Onda 1 aberta.'])
+  const lines = [
+    { at: 1, busy: true },
+    { at: 2, act: 'rodando git status' },
+    { at: 3, id: 'm-3-1', mirror: true, from: 'Você', to: ['agenX'], thread: 'agenX', text: 'segue com o merge' },
+    { at: 4, id: 'm-4-2', mirror: true, from: 'agenX', to: ['Você'], thread: 'agenX', text: 'O hook está no **lint-staged**, volto quando terminar.' },
+    'linha quebrada',
+    { at: 5, busy: false },
+  ]
+  writeFileSync(join(HOME, 'runs', sid, 'mirror.jsonl'), lines.map(l => (typeof l === 'string' ? l : JSON.stringify(l))).join('\n') + '\n')
+  const snap = await (await fetch(`${BASE}/api/runs/${sid}`)).json()
+  assert.deepEqual(snap.run.agenxLog, [{ text: 'rodando git status', at: 2 }])
+  assert.equal(snap.run.agenxBusy, false)
+  assert.deepEqual(snap.chat.filter(m => m.mirror).map(m => [m.from, m.thread, m.text.slice(0, 12)]), [['Você', 'agenX', 'segue com o '], ['agenX', 'agenX', 'O hook está ']])
+  assert.ok(snap.chat.some(m => !m.mirror && m.text === 'Onda 1 aberta.'))
+  assert.doesNotMatch(cli(sid, ['chat', 'inbox', '--as', 'agenX']), /segue com o merge/, 'the mirror never reaches an inbox')
+})
+
+test('the gear in the icon bar reads and changes the defaults of the next tasks, from its own page only', async () => {
+  const get = async () => (await fetch(`${BASE}/api/config`)).json()
+  const set = (body, origin = BASE) => fetch(`${BASE}/api/config`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify(body) })
+  const before = await get()
+  assert.ok(['economia', 'equilibrado', 'qualidade'].includes(before.profile))
+  let r = await (await set({ profile: 'qualidade', mode: 'pensativo' })).json()
+  assert.deepEqual(r.config, { profile: 'qualidade', mode: 'pensativo' })
+  assert.deepEqual(await get(), { profile: 'qualidade', mode: 'pensativo' })
+  const saved = JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8'))
+  assert.equal(saved.profile, 'qualidade')
+  assert.equal(saved.mode, 'pensativo')
+  r = await (await set({ mode: 'auto' })).json()
+  assert.deepEqual(r.config, { profile: 'qualidade', mode: 'auto' })
+  assert.equal((await set({ mode: 'turbo' })).status, 400)
+  assert.equal((await set({ profile: 'máximo' })).status, 400)
+  assert.equal((await set({ profile: 'economia' }, 'http://evil.test')).status, 403)
+  assert.equal((await get()).profile, 'qualidade')
 })

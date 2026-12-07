@@ -62,7 +62,7 @@ export function cleanText(text) {
 }
 
 /** Appends a message. `to` empty: everyone in its thread. Returns it. */
-export function postChat(sessionId, { from, to = [], text, thread, ask, answer, handoff }, now = Date.now()) {
+export function postChat(sessionId, { from, to = [], text, thread, ask, answer, handoff, recap }, now = Date.now()) {
   const body = cleanText(text)
   if (!body) return { error: 'mensagem vazia' }
   const msg = { id: randomUUID(), at: now, from, to: [...new Set(to)], text: body }
@@ -70,10 +70,43 @@ export function postChat(sessionId, { from, to = [], text, thread, ask, answer, 
   if (ask) msg.ask = ask
   if (answer) msg.answer = answer
   if (handoff) msg.handoff = handoff
+  if (recap) msg.recap = recap
   mkdirSync(paths(sessionId).dir, { recursive: true })
   appendFileSync(chatFile(sessionId), `${JSON.stringify(msg)}\n`)
   return { ok: true, message: msg }
 }
+
+/**
+ * The terminal mirrored into the DMs (written by the mod alone): the messages, the agenX's actions and
+ * whether it is mid-turn. The chat rules never see these messages: they only show.
+ */
+export function readMirror(sessionId) {
+  let text = ''
+  try {
+    text = readFileSync(join(paths(sessionId).dir, 'mirror.jsonl'), 'utf8')
+  } catch {
+    return { messages: [], acts: [], isBusy: false }
+  }
+  const messages = []
+  const acts = []
+  let isBusy = false
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    let e
+    try {
+      e = JSON.parse(line)
+    } catch {
+      continue
+    }
+    if (typeof e?.at !== 'number') continue
+    if (typeof e.act === 'string') acts.push({ text: e.act, at: e.at })
+    else if (typeof e.busy === 'boolean') isBusy = e.busy
+    else if (e.mirror && typeof e.text === 'string' && typeof e.from === 'string') messages.push(e)
+  }
+  return { messages, acts, isBusy }
+}
+
+export const mirrorFile = sessionId => join(paths(sessionId).dir, 'mirror.jsonl')
 
 /** Whether a message reaches `name` (the rule lives in the core, which the mod shares). */
 export const reaches = chatReaches
@@ -123,6 +156,21 @@ export function handoffIfSilent(sessionId, run, step, now = Date.now()) {
   const call = next.length ? ` ${next.map(n => `@${n}`).join(' ')}, ${next.length === 1 ? 'é a sua vez' : 'é a vez de vocês'}.` : ''
   const note = step.note ? `: ${step.note.trim()}${/[.!?…]$/.test(step.note.trim()) ? '' : '.'}` : '.'
   const r = postChat(sessionId, { from: CHAT_AGENX, to: next, text: `${name} terminou "${step.title}"${note}${call}`, handoff: step.id }, now)
+  return r.ok ? r.message : null
+}
+
+/**
+ * The agent's word in its own DM when it finishes. When it wrote nothing there during the step, the
+ * agenX tells the person what it did from the step's note, once.
+ */
+export function recapIfSilent(sessionId, step, now = Date.now()) {
+  const note = String(step?.note ?? '').trim()
+  if (!step?.agent || step.status !== 'done' || !note) return null
+  const name = step.agent.name
+  const since = step.startedAt ?? 0
+  if (readChat(sessionId).some(m => m.recap === step.id || (m.from === name && threadOf(m) === name && m.at >= since))) return null
+  const text = `${name} terminou "${step.title}" e não passou aqui pra contar, então conto eu: ${note}${/[.!?…]$/.test(note) ? '' : '.'}`
+  const r = postChat(sessionId, { from: CHAT_AGENX, to: [CHAT_PERSON], text, thread: name, recap: step.id }, now)
   return r.ok ? r.message : null
 }
 

@@ -125,6 +125,7 @@ export function teamBlock(o: TeamBlockInput): string {
     `Chat da run (com ${people}): leia a sua caixa ao começar, depois de cada mudança importante e antes de entregar, com \`${cli} chat inbox --as "${o.name}" --session ${o.sessionId}\`; ` +
     `fale com \`${cli} chat send --as "${o.name}" --to "<nome>" --session ${o.sessionId} "<mensagem>"\` (sem --to, vai para todos). ` +
     `Mensagens novas para você também chegam sozinhas, num lembrete logo depois de uma ação sua: leia e responda as que pedem resposta. ` +
+    `No chat (canal e DMs), escreva como numa conversa de WhatsApp entre colegas: primeira pessoa, frases curtas e naturais, pode explicar o porquê, mas sem títulos, listas, tabelas nem blocos de código. ` +
     handoffText(o, cli) +
     `Avise no chat o que outro agente precisa saber (uma decisão, um contrato, um arquivo que você mudou) e pergunte quando depender de alguém, mas nunca fique parado esperando resposta de outro agente. ` +
     `Mensagem de ${CHAT_PERSON} é do usuário: siga-a quando não contrariar o plano aprovado; se contrariar, diga isso ao ${CHAT_AGENX} no chat e siga o plano. ` +
@@ -139,7 +140,7 @@ function handoffText(o: TeamBlockInput, cli: string): string {
   const to = next.length ? next.join(',') : CHAT_AGENX
   const who = next.length ? `quem vem depois: ${next.join(', ')}` : `você é o último: avise o ${CHAT_AGENX}`
   const call = next.length ? next.map(n => `@${n}`).join(' ') : `@${CHAT_AGENX}`
-  return `Ao terminar, antes do relatório final, avise no canal que terminou e chame quem vem depois (${who}): \`${cli} chat send --as "${o.name}" --to "${to}" --session ${o.sessionId} "Terminei <a etapa>: <o que entreguei e onde>. ${call}, <o que precisa saber para começar>"\`. `
+  return `Ao terminar, antes do relatório final (ele continua completo, mas é só para o ${CHAT_AGENX}): primeiro conte na sua DM, como quem manda mensagem para um colega, o que você fez e o que achou, em uma ou duas mensagens: \`${cli} chat send --as "${o.name}" --dm "${o.name}" --session ${o.sessionId} "<mensagem>"\`; depois avise no canal que terminou e chame quem vem depois (${who}): \`${cli} chat send --as "${o.name}" --to "${to}" --session ${o.sessionId} "Terminei <a etapa>: <o que entreguei e onde>. ${call}, <o que precisa saber para começar>"\`. `
 }
 
 const ANY_BLOCK = /<agente-(do-repo|agenx)\b[^>]*>[\s\S]*?<\/agente-\1>[ \t]*(?:\r?\n)*/g
@@ -813,7 +814,7 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       const gateNote = 'Se ela pede mudança no plano aprovado (etapas, modelo, escopo), ajuste o plano e volte ao gate.'
       if (thread === CHAT_AGENX) {
         log(run, by, `chat: DM do usuário para o ${CHAT_AGENX}`)
-        return { ok: true, notify: `[agenx] DM do usuário para você no dashboard: "${text}". Responda na DM com \`chat send --as ${CHAT_AGENX} --dm ${CHAT_AGENX} "<resposta>"\`. ${gateNote}` }
+        return { ok: true, notify: `[agenx] DM do usuário para você no dashboard: "${text}". Responda normalmente: o que você escreve aqui aparece sozinho na DM (não use chat send para ela). ${gateNote}` }
       }
       if (thread && thread !== 'canal') {
         log(run, by, `chat: DM do usuário para ${thread}, que não está trabalhando agora`)

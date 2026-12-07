@@ -44,9 +44,13 @@ No dashboard dá para trocar modelo, effort, papel, onda e dependências de cada
 
 O mod inicia em toda sessão interativa do Claude Code (não em `claude -p`): registra a sessão, abre o painel lateral com o agenX parado em "sem fluxo" e mantém o dashboard de pé. O fluxo só é montado quando você digita `/agenx <tarefa>` ou inicia uma tarefa pelo dashboard; a aprovação do plano continua obrigatória.
 
-- **Sessões**: todas as sessões abertas, em cards de 2 colunas (nome da sessão, pasta, branch, onde o fluxo está ou "defina uma tarefa"). O card leva à tela de fluxo, onde dá para iniciar uma tarefa: ela roda como `/agenx <tarefa>` no terminal daquela sessão.
+**Navegação.** Uma barra de ícones na esquerda leva às abas (Sessões, Finalizadas e Cérebro), com a contagem em selo; passar o mouse num ícone mostra o nome da aba e as sessões dela, cada uma um link. A engrenagem no rodapé (com um ponto verde quando o dashboard está ao vivo) abre as configurações: tema, conexão, perfil padrão e modo padrão (gravados no `config.json`, valem a partir da próxima tarefa). O conteúdo ocupa a tela toda, e a coluna **Em execução** fica na direita em todas as telas, recolhível.
+
+![Sessões: a barra de ícones, o cartão de uma aba e os fluxos em execução](docs/sessoes.png)
+
+- **Sessões**: todas as sessões abertas, agrupadas por repositório e lado a lado (nome da sessão, pasta, branch, onde o fluxo está ou "defina uma tarefa"). O card leva à tela de fluxo, onde dá para iniciar uma tarefa: ela roda como `/agenx <tarefa>` no terminal daquela sessão.
 - **Finalizadas**: sessões encerradas em que o agenX trabalhou. "Continuar com nova tarefa" abre um terminal na pasta da sessão com `claude --resume <id>`; a tarefa começa quando a sessão volta e abre uma nova jornada. Uma sessão retomada pelo terminal (`claude --resume`, ou `/resume` e `/clear` dentro de um Claude já aberto) volta a aparecer como aberta. Se ela tinha um fluxo sem terminar, o agenX o retoma.
-- **Em execução** (coluna lateral): sessões abertas com fluxo não terminado (aguardando aprovação, aprovado, executando ou pausado).
+- **Em execução** (coluna da direita, recolhível): sessões abertas com fluxo não terminado (aguardando aprovação, aprovado, executando ou pausado).
 
 O nome da sessão vem do transcript (`/rename`, ou o título automático). Uma sessão com fluxo em andamento não recebe tarefa nova.
 
@@ -54,7 +58,7 @@ O nome da sessão vem do transcript (`/rename`, ou o título automático). Uma s
 
 **O agenX.** O mascote é um holograma de vidro roxo com um anel em órbita e olhinhos que seguem o ponteiro e piscam; um clique o amassa e solta faíscas. No dashboard ele é o logo, anda pela jornada, coordena a conversa da aba Equipe e aparece nas telas vazias; no painel do terminal é a mesma figura em meios-blocos (18×16). Ele muda de estado com o fluxo: varre com os olhos enquanto os subagentes trabalham, espera com olhos abertos e a conta do anel em âmbar, sorri no fim e fica rosado com olhos em V quando algo falha. Cada agente da Equipe ganha um mascote próprio, gerado a partir do nome. As falas sobre o processo ficam em `core/quotes.ts`, compartilhadas pelo painel e pelo dashboard, e trocam a cada 8s ou quando o fluxo anda.
 
-**Tema.** O dashboard tem tema claro e escuro (roxo, cinza, preto e branco bege). Por padrão segue o sistema; o seletor no topo fixa um dos dois e a escolha fica salva no navegador. As fontes (Fredoka, Figtree e JetBrains Mono) vêm junto com o plugin, em `dashboard/fonts/`.
+**Tema.** O dashboard tem tema claro e escuro (roxo, cinza, preto e branco bege). Por padrão segue o sistema; o seletor nas configurações (engrenagem) fixa um dos dois e a escolha fica salva no navegador. As fontes (Fredoka, Figtree e JetBrains Mono) vêm junto com o plugin, em `dashboard/fonts/`.
 
 ![Fluxo: etapas, agentes, modelo e effort](docs/fluxo.png)
 
@@ -79,10 +83,15 @@ A memória de longo prazo do agenX: um cofre de notas markdown em `~/.claude/age
 **Equipe** é a aba padrão de cada sessão no dashboard (o Fluxo fica ao lado, em `#/sessao/<id>/fluxo`), no estilo de um app de mensagens:
 
 - **Canal da run:** você, o agenX e os agentes conversam pelo nome (`@Dev`); sem menção, a mensagem vai ao agenX, que coordena as ondas. Linhas que abrem e fecham mostram o plano com o progresso, cada onda concluída e as conversas entre agentes.
-- **DM com cada agente e com o agenX:** um agente trabalhando lê a DM no próximo ponto de parada (ao começar, depois de cada mudança importante e antes de entregar); um agente parado tem a DM respondida pelo agenX, que pode relançá-lo (e volta ao gate se o plano mudar).
+- **DM com o agenX, espelho do terminal:** desde o `/agenx` até a sessão fechar, as ações do agenX aparecem como "pensando…" (abertas e animadas enquanto ele trabalha, "pensou · N ações" depois), o que ele escreve no terminal vira mensagem dele (com a formatação) e o que você digita no terminal vira mensagem sua. Escrever na DM é falar com a sessão: ele responde normalmente e a resposta aparece ali, então dá para usar a DM no lugar do terminal.
+- **DM com cada agente:** o mesmo padrão. As ações do agente viram os pensamentos dele e o que ele escreve entre as ações vira mensagem; o relatório final vai só para o agenX. Ao terminar, ele conta na DM, em tom de conversa, o que fez (se não contar, o agenX resume pela nota da etapa). Uma mensagem sua chega a um agente trabalhando logo depois da ação em que ele está; um agente parado tem a DM respondida pelo agenX, que pode relançá-lo (e volta ao gate se o plano mudar).
+- **Tom de conversa:** no canal e nas DMs, o agenX e os agentes falam como numa conversa de WhatsApp entre colegas: frases curtas, primeira pessoa, sem títulos, listas ou tabelas.
+- **Passagem:** ao terminar, o agente avisa no canal e chama quem vem depois pelo nome; o último chama o @agenX. Se ele não avisar, o agenX posta a passagem.
 - **Perguntas com opções:** um agente pergunta (`chat ask`) só quando a decisão é sua, espera até o prazo (5 min por padrão) e, sem resposta, segue com a opção padrão.
 - **Ao vivo:** o que cada agente está fazendo ("lendo routes/index.ts"), vindo das chamadas de ferramenta dele, e quem a onda ainda espera.
-- Não lidas por conversa, divisória "NOVAS" e mascotes 3D por agente (formato pelo papel, cor pelo nome; o rosto do agenX é o de sempre).
+- Não lidas por conversa, divisória "NOVAS" e um mascote por agente, gerado a partir do nome.
+
+![DM com o agenX: o terminal espelhado, com pensamentos e mensagens](docs/dm-agenx.png)
 
 ## Como funciona
 
@@ -99,6 +108,7 @@ A memória de longo prazo do agenX: um cofre de notas markdown em `~/.claude/age
 - `inbox.jsonl`: comandos da CLI e do dashboard;
 - `chat.jsonl`: o canal, as DMs (`thread`), as perguntas (`ask`) e as respostas (`answer`), uma mensagem por linha;
 - `chat-read/<nome>.json`: até onde cada participante leu;
+- `mirror.jsonl`: o terminal espelhado nas DMs (o que o agenX e os agentes escrevem, o que você digita, as ações do agenX); só o mod escreve, e nada daqui chega à caixa de um agente;
 - `mod.json`: heartbeat do mod.
 
 ## Testes

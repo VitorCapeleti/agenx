@@ -300,6 +300,26 @@ test('what the chat has for a working agent rides along after its next action, o
   expect((own as { context?: string[] }).context ?? []).toEqual([])
 })
 
+const MIRROR = `${HOME}/.claude/agenx/runs/${SID}/mirror.jsonl`
+
+test('the terminal shows in the agenX’s DM: its actions as thoughts, what the person types as theirs, the mod’s notes left out', async ($, on) => {
+  const { files, clock } = world(on, { [RUN]: JSON.stringify(run({ status: 'running', steps: [step('build', 1, { status: 'running', toolUseId: 't1', agentId: 'ag-1' })] })) })
+  await activate($)
+  await $.tool.call({ tool: 'Read', file_path: 'C:/r/loja/src/app.ts' })
+  await $.tool.call({ tool: 'Read', file_path: 'C:/r/loja/src/app.ts' })
+  await $.tool.call({ tool: 'Read', file_path: 'C:/r/x.ts', agentId: 'ag-1' })
+  await $.prompt.submit({ text: 'segue com o merge', wait: false, origin: { kind: 'composer' } })
+  await $.prompt.submit({ text: '[agenx] O usuário APROVOU o plano', wait: false, origin: { kind: 'composer' } })
+  await clock.advance(0)
+  const lines = files[MIRROR]!.trim().split('\n').map(l => JSON.parse(l))
+  // activate() itself ran the CLI: that is an action of the agenX too. The same read twice in a row is one line; the agent's is its own.
+  expect(lines.filter(l => l.act).map(l => l.act).slice(-1)).toEqual(['lendo src/app.ts'])
+  expect(lines.filter(l => l.act === 'lendo src/app.ts').length).toBe(1)
+  expect(lines.some(l => l.act === 'lendo x.ts')).toBe(false)
+  const said = lines.filter(l => l.mirror)
+  expect(said.map(l => [l.from, l.thread, l.to.join(), l.text])).toEqual([['Você', 'agenX', 'agenX', 'segue com o merge']])
+})
+
 test('a run without a repo agent leaves the prompt alone', async ($, on) => {
   const { prompts } = world(on, { [RUN]: JSON.stringify(run({ steps: [step('build', 1)] })), [AGENT_FILE]: 'x' })
   await activate($)

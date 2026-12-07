@@ -4794,31 +4794,369 @@ textarea:focus {
   }
 }
 
-/* An agent's report when it finishes a step: its last word in its DM, the whole report folded inside. */
-.tm-report {
-  border-left: 3px solid var(--ok);
+/* ============================================================ frame: icon bar, open content, folding rail */
+
+body {
+  padding-left: var(--side-w);
 }
-.tm-report.is-fail {
-  border-left-color: var(--accent);
+:root {
+  --side-w: 74px;
 }
-.tm-report-tag {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 8px;
-  border-radius: 999px;
-  color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 14%, transparent);
+
+.sidenav {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--side-w);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0 14px;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
 }
-.tm-report.is-fail .tm-report-tag {
+
+.side-logo canvas.logo-side {
+  width: 52px;
+  height: 52px;
+  display: block;
+  cursor: pointer;
+}
+
+.side-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.side-foot {
+  margin-top: auto;
+}
+
+.side-slot {
+  position: relative;
+}
+
+.side-item {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-radius 0.15s;
+}
+.side-item svg {
+  width: 24px;
+  height: 24px;
+}
+.side-item:hover,
+.side-item:focus-visible,
+.side-item[aria-expanded='true'] {
+  color: var(--text);
+  background: var(--panel-2);
+}
+.side-item.on {
   color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
-.tm-report .tm-fold {
+.side-item.on::before {
+  content: '';
+  position: absolute;
+  left: -13px;
+  top: 10px;
+  bottom: 10px;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent);
+}
+
+.side-badge {
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font: 700 10.5px/18px var(--body, inherit);
+  text-align: center;
+  color: #fff;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.side-badge:empty,
+.side-badge[data-zero] {
+  display: none;
+}
+
+.live-dot {
+  position: absolute;
+  right: 9px;
+  bottom: 9px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 2px var(--panel);
+}
+.live-dot.is-on {
+  background: var(--ok);
+}
+
+/* The card a tab shows on hover: its name and its sessions. A transparent bridge keeps it open on the way. */
+.navpop {
+  position: absolute;
+  left: calc(100% + 14px);
+  top: 0;
+  min-width: 240px;
+  max-width: 320px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(-4px);
+  transition: opacity 0.12s, transform 0.12s, visibility 0.12s;
+  z-index: 70;
+}
+.navpop::before {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: 0;
+  width: 16px;
+  height: 100%;
+}
+.navpop-sm {
+  min-width: 0;
+  padding: 8px 12px;
+}
+.side-slot:hover .navpop,
+.side-slot:focus-within .navpop {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+}
+.side-slot:has([aria-expanded='true']) .navpop {
+  opacity: 0;
+  visibility: hidden;
+}
+.navpop-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.navpop-head strong {
+  font-family: var(--display);
+  font-size: 15px;
+}
+.navpop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin-top: 8px;
 }
-.tm-report-md {
-  max-height: 420px;
-  overflow: auto;
-  padding: 4px 2px 2px;
-  overflow-wrap: anywhere;
+.navpop-list:empty {
+  display: none;
+}
+.navpop-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  min-width: 0;
+}
+.navpop-row:hover {
+  background: var(--panel-2);
+}
+.navpop-row .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ai, var(--muted));
+}
+.navpop-row .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.navpop-row .tag {
+  font-size: 11px;
+  color: var(--muted);
+}
+.navpop-row .tag.is-run {
+  color: var(--accent);
+}
+.navpop-more,
+.navpop-note {
+  padding: 4px 8px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* Settings, behind the gear. */
+.settings-pop {
+  position: fixed;
+  left: calc(var(--side-w) + 12px);
+  bottom: 14px;
+  width: 360px;
+  max-height: calc(100vh - 28px);
+  overflow-y: auto;
+  z-index: 80;
+  padding: 16px 18px;
+  border-radius: 20px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.settings-pop[hidden] {
+  display: none;
+}
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.settings-head h2 {
+  margin: 0;
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.set-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.set-block p {
+  margin: 0;
+}
+.set-label {
+  font-weight: 600;
+  font-size: 13px;
+}
+.set-foot {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+/* The content takes the window; the running flows sit in a column on the right, in every view. */
+.layout,
+.layout.is-brain,
+.layout.is-work {
+  max-width: none;
+  margin: 0;
+  padding: 20px 22px;
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+.layout.is-team {
+  padding: 0 14px 0 0;
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+.layout.is-brain .rail,
+.layout.is-team .rail,
+.layout.is-work .rail {
+  display: flex;
+}
+.rail {
+  top: 20px;
+  max-height: calc(100vh - 40px);
+}
+.layout.is-team .rail {
+  top: 14px;
+  margin-top: 14px;
+  max-height: calc(100vh - 28px);
+}
+
+.rail-toggle {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 9px;
+  border: 0;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.rail-toggle:hover {
+  color: var(--text);
+}
+
+/* Folded: a slim strip with agenX, the count and the button back. */
+.layout.rail-off,
+.layout.rail-off.is-brain,
+.layout.rail-off.is-work,
+.layout.rail-off.is-team {
+  grid-template-columns: minmax(0, 1fr) 58px;
+}
+.layout.rail-off .rail {
+  padding: 10px 6px;
+  align-items: center;
+}
+.layout.rail-off .rail-head {
+  flex-direction: column;
+  gap: 8px;
+}
+.layout.rail-off .rail-head h2,
+.layout.rail-off .rail-list,
+.layout.rail-off #rail-empty {
+  display: none;
+}
+.layout.rail-off .rail-head canvas.mascot-sm {
+  margin: 0;
+  width: 40px;
+  height: 40px;
+}
+.layout.rail-off .rail-toggle {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 1100px) {
+  .layout,
+  .layout.is-brain,
+  .layout.is-work,
+  .layout.is-team {
+    grid-template-columns: minmax(0, 1fr) 58px;
+  }
+}
+
+/* Open layout: repositories side by side across the window, their sessions flowing inside. */
+#sessions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+  align-items: start;
+  gap: 18px;
+}
+#sessions-grid > .repo-group {
+  grid-column: auto;
+}
+.repo-group .session-grid,
+#finished-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
 }
