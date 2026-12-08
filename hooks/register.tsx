@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import { AGENT_NOTE, AGENT_REPO, FLOW_MODE_PT, TAG, activityOf, agentBlock, agentSlugOf, brainFolder, chatReaches, chatReminder, flowModeOf, nextAgentsOf, parseChat, teamBlock, withBlocks, applyInbox, apply, currentIndex, gate, inboxLines, isApproved, isTerminal, newRun, progress, statusText } from '../core/run-core'
+import { AGENT_NOTE, AGENT_REPO, FLOW_MODE_PT, SCOUT, SEARCH_DEFAULT, SEARCH_TAG, TAG, searchGate, activityOf, agentBlock, agentSlugOf, brainFolder, chatReaches, chatReminder, flowModeOf, nextAgentsOf, parseChat, teamBlock, withBlocks, applyInbox, apply, currentIndex, gate, inboxLines, isApproved, isTerminal, newRun, progress, statusText } from '../core/run-core'
 import type { Command, Identity, Model, Run, Step } from '../types'
 import { lineFor, momentOf } from '../core/quotes'
 import { cells, spark, SPRITE_W } from './sprite'
@@ -521,6 +521,15 @@ export const register: Register = on => {
     const tag = TAG.exec(e.description ?? '')
     if (!tag || !(await isActive($)) || !paths) return next(e)
     const run = await readJson<Run | null>($, paths.run, null)
+    if (tag[1] === SEARCH_TAG) {
+      // The search before the plan: no approval needed, and the dashboard's model holds.
+      const sg = searchGate(run)
+      if (!sg.ok) return { deny: `agenX: ${sg.reason}` }
+      const q = sg.search
+      await raise($, { type: 'search-agent', toolUseId: e.tool_use_id })
+      const isSame = e.model === q.model && e.effort === q.effort && e.subagent_type === SEARCH_DEFAULT.agentType
+      return next(isSame ? e : { ...e, model: q.model, effort: q.effort, subagent_type: SEARCH_DEFAULT.agentType })
+    }
     const g = gate(run, tag[1]!)
     if (!g.ok) return { deny: `agenX: ${g.reason}` }
     const step = g.step
@@ -551,7 +560,7 @@ export const register: Register = on => {
     const r = await next(e)
     if (r.agentId && (await isActive($))) {
       const run = await read($, runAtom)
-      if (run?.steps.some(s => s.toolUseId === e.tool_use_id)) await raise($, { type: 'agent-bind', toolUseId: e.tool_use_id, agentId: r.agentId })
+      if (run?.steps.some(s => s.toolUseId === e.tool_use_id) || run?.search?.toolUseId === e.tool_use_id) await raise($, { type: 'agent-bind', toolUseId: e.tool_use_id, agentId: r.agentId })
     }
     return r
   }).catch(($, e, next) => next(e))
@@ -562,7 +571,7 @@ export const register: Register = on => {
     if (!e.agentId && paths && (await isActive($))) void mirror($, { busy: false }).catch(() => null)
     if (e.agentId && (await isActive($))) {
       const run = await read($, runAtom)
-      if (run?.steps.some(s => s.agentId === e.agentId)) {
+      if (run?.steps.some(s => s.agentId === e.agentId) || run?.search?.agentId === e.agentId) {
         const u = e.usage
         await raise($, {
           type: 'agent-end',
@@ -592,6 +601,20 @@ export const register: Register = on => {
     }
     if (!agentId || !paths || !(await isActive($))) return next(e)
     const run = await read($, runAtom)
+    const q = run?.search
+    if (q && q.agentId === agentId) {
+      // The scout: a model change on the dashboard stops it at its next action.
+      if (q.status === 'cancelled') return { deny: `agenX: o usuário trocou o modelo da busca para ${q.model}. Pare agora e responda só "busca cancelada".` }
+      const said = activityOf(e.tool, e as unknown as Record<string, unknown>)
+      if (said && lastActivity.get(agentId) !== said) {
+        lastActivity.set(agentId, said)
+        void raise($, { type: 'agent-activity', agentId, text: said }).catch(() => null)
+      }
+      const ran = await next(e)
+      if (ran.deny !== undefined) return ran
+      const news = await chatNews($, SCOUT).catch(() => null)
+      return news ? { ...ran, context: [...(ran.context ?? []), news] } : ran
+    }
     const step = run?.steps.find(s => s.agentId === agentId && s.status === 'running')
     if (!step) return next(e)
     const text = activityOf(e.tool, e as unknown as Record<string, unknown>)
@@ -614,8 +637,10 @@ export const register: Register = on => {
       if (text && paths && (await isActive($))) {
         if (!e.agentId) void mirrorSay($, AGENX, AGENX, text).catch(() => null)
         else if (r.toolUses.length > 0) {
-          const step = (await read($, runAtom))?.steps.find(s => s.agentId === e.agentId)
+          const run = await read($, runAtom)
+          const step = run?.steps.find(s => s.agentId === e.agentId)
           if (step?.agent) void mirrorSay($, step.agent.name, step.agent.name, text).catch(() => null)
+          else if (run?.search?.agentId === e.agentId) void mirrorSay($, SCOUT, SCOUT, text).catch(() => null)
         }
       }
     } catch {}

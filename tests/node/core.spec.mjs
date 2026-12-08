@@ -229,7 +229,7 @@ test('the run keeps the plan’s agent; a replan without it clears it', () => {
   apply(run, { type: 'plan', plan: { ...PLAN, agent: ' acme/meu-app ' } }, 2)
   assert.equal(run.agent, 'acme/meu-app')
   assert.match(summarize(run), /Agente: revisor-meu-app \(acme\/meu-app, ainda sem arquivo\)/)
-  assert.match(summarize(run, { name: 'revisor-ma' }), /Agente: revisor-ma \(acme\/meu-app\)$/m)
+  assert.match(summarize(run, { name: 'revisor-cf' }), /Agente: revisor-cf \(acme\/meu-app\)$/m)
   assert.equal(apply(run, { type: 'plan', plan: { ...PLAN, agent: 'nope' } }, 3).ok, false)
   assert.equal(run.agent, 'acme/meu-app')
   apply(run, { type: 'plan', plan: PLAN }, 4)
@@ -312,4 +312,53 @@ test('the brain log: a line per note read or written, and nothing before there i
   assert.equal(brainFolder('acme/meu-app'), 'meu-app')
   assert.equal(brainFolder('acme/.github'), 'github')
   assert.equal(brainFolder('meu-app'), 'meu-app')
+})
+
+test('an inline step needs a named reason; direct only in the direct playbook', () => {
+  const inline = (reason, playbook = 'scout-then-build') => validatePlan({ goal: 'g', playbook, steps: [{ id: 'fim', title: 'Fechar', role: 'builder', wave: 1, mode: 'inline', ...(reason ? { inlineReason: reason } : {}) }] }).errors.join('\n')
+  assert.match(inline(undefined), /inlineReason/)
+  assert.match(inline('rapidinho'), /inlineReason "rapidinho" inválido/)
+  assert.match(inline('direct'), /só no playbook direct/)
+  assert.equal(inline('direct', 'direct'), '')
+  for (const r of ['ok', 'humano', 'sintese']) assert.equal(inline(r), '')
+  const run = newRun('s', 1)
+  apply(run, { type: 'plan', plan: { goal: 'g', playbook: 'research', steps: [{ id: 'fim', title: 'Síntese', role: 'writer', wave: 1, mode: 'inline', inlineReason: 'sintese' }] }, by: 'agenx' }, 2)
+  assert.equal(run.steps[0].inlineReason, 'sintese')
+  assert.match(summarize(run), /inline \(agenX: síntese final\)/)
+})
+
+test('economia keeps a step the plan pins at sonnet, except planner and checker-critical', () => {
+  const steps = [
+    { id: 'a', title: 'A', role: 'builder', wave: 1, model: 'opus' },
+    { id: 'b', title: 'B', role: 'planner', wave: 1, model: 'opus' },
+    { id: 'c', title: 'C', role: 'checker-critical', wave: 1, model: 'opus' },
+  ]
+  const eco = validatePlan({ goal: 'g', playbook: 'audit', profile: 'economia', steps }).steps
+  assert.deepEqual(eco.map(s => s.model), ['sonnet', 'opus', 'opus'])
+  const bal = validatePlan({ goal: 'g', playbook: 'audit', profile: 'equilibrado', steps }).steps
+  assert.deepEqual(bal.map(s => s.model), ['opus', 'opus', 'opus'])
+  const run = newRun('s', 1)
+  apply(run, { type: 'plan', plan: { goal: 'g', playbook: 'audit', profile: 'economia', steps }, by: 'agenx' }, 2)
+  assert.equal(apply(run, { type: 'edit-step', stepId: 'a', patch: { model: 'opus' } }, 3).ok, true)
+  assert.equal(run.steps[0].model, 'opus', 'a person editing goes past the ceiling')
+})
+
+test('the scout binds, logs its actions and ends like a step, and a finished journey starts over with a search', () => {
+  const run = newRun('s', 1)
+  assert.equal(apply(run, { type: 'search-start', task: 'Mapear', model: 'haiku', effort: 'low' }, 2).ok, true)
+  assert.equal(apply(run, { type: 'search-agent', toolUseId: 'tu1' }, 3).ok, true)
+  apply(run, { type: 'agent-bind', toolUseId: 'tu1', agentId: 'ag1' }, 4)
+  apply(run, { type: 'agent-activity', agentId: 'ag1', text: 'lendo src/a.ts' }, 5)
+  apply(run, { type: 'agent-activity', agentId: 'ag1', text: 'lendo src/a.ts' }, 6)
+  assert.deepEqual(run.search.log.map(l => l.text), ['lendo src/a.ts'])
+  apply(run, { type: 'agent-end', agentId: 'ag1', isOk: true, report: 'mapa', usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 0 } }, 7)
+  assert.equal(run.search.status, 'running', 'the agenX still sums it up')
+  assert.equal(run.search.report, 'mapa')
+  assert.match(summarize(run), /^Antes do plano: Mapear\nBusca: buscando · Scout Explore haiku\/low/)
+  apply(run, { type: 'search-end', status: 'done', note: 'ok', found: { areas: [{ name: 'src', files: '3' }, { name: '' }], facts: [['Stack', 'Node'], 'x'] } }, 8)
+  assert.deepEqual(run.search.found, { areas: [{ name: 'src', files: 3 }], facts: [['Stack', 'Node']] })
+  apply(run, { type: 'plan', plan: PLAN, by: 'agenx' }, 9)
+  apply(run, { type: 'finish', status: 'done' }, 10)
+  assert.equal(apply(run, { type: 'search-start', task: 'Outra', model: 'sonnet', effort: 'low' }, 11).ok, true)
+  assert.deepEqual([run.revision, run.steps.length, run.status, run.goal, run.search.model, run.search.attempts], [0, 0, 'awaiting_approval', 'Outra', 'sonnet', undefined])
 })

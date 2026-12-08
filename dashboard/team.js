@@ -68,12 +68,20 @@ const T = {
 // ------------------------------------------------------------ the team: who is who
 
 /** The run's brain agents, in plan order. */
-const agentsOf = run => [...new Set((run?.steps ?? []).map(s => s.agent?.name).filter(Boolean))]
+/** The search before the plan, as a step of the Scout: its DM shows the actions like any agent's. */
+export const SCOUT = 'Scout'
+function searchStep(run) {
+  const q = run?.search
+  if (!q) return null
+  return { id: 'busca', title: 'Mapear o repositório', role: 'scout', mode: 'agent', wave: 0, agentType: 'Explore', model: q.model, effort: q.effort, status: q.status === 'cancelled' ? 'failed' : q.status, agent: { name: SCOUT }, log: q.log ?? [], activity: q.activity, startedAt: q.startedAt, endedAt: q.endedAt, note: q.note, usage: q.usage, dependsOn: [] }
+}
+const allSteps = run => [searchStep(run), ...(run?.steps ?? [])].filter(Boolean)
+const agentsOf = run => [...new Set(allSteps(run).map(s => s.agent?.name).filter(Boolean))]
 const isAgent = name => name !== AGENX && name !== PERSON
 
 /** The step an agent is on: running, else the last that started, else its first. */
 function stepOf(run, name) {
-  const steps = (run?.steps ?? []).filter(s => (s.agent?.name ?? s.id) === name)
+  const steps = allSteps(run).filter(s => (s.agent?.name ?? s.id) === name)
   return steps.find(s => s.status === 'running') ?? [...steps].reverse().find(s => s.startedAt) ?? steps[0] ?? null
 }
 
@@ -83,7 +91,7 @@ const nameOfStep = s => s.agent?.name ?? s.id
 let hues = {}
 let huesKey = ''
 function huesFor(run) {
-  const names = (run?.steps ?? []).filter(s => s.mode !== 'inline').map(nameOfStep)
+  const names = allSteps(run).filter(s => s.mode !== 'inline').map(nameOfStep)
   const key = names.join('|')
   if (key !== huesKey) {
     huesKey = key
@@ -95,7 +103,7 @@ function huesFor(run) {
 /** The coordinator's mood in its face: working while a step runs, looking at you while the plan waits. */
 function coordState(run) {
   if (run?.status === 'awaiting_approval') return 'wait'
-  if (run?.steps?.some(s => s.status === 'running')) return 'work'
+  if (allSteps(run).some(s => s.status === 'running')) return 'work'
   if (run?.status === 'done') return 'done'
   return 'idle'
 }
@@ -315,6 +323,25 @@ function stepRow(s) {
   )
 }
 
+/** The search phase in the channel: who searched, on which model, and what it found. */
+function searchItem(run) {
+  const s = searchStep(run)
+  const q = run.search
+  const label = q.status === 'running' ? 'buscando' : q.status === 'done' ? 'pronta' : q.status === 'cancelled' ? 'refazendo' : 'falhou'
+  return fold(
+    `search:${q.startedAt}`,
+    q.status === 'running' || run.revision === 0,
+    [el('b', {}, 'Busca'), ` · antes do plano · ${label}`, q.status === 'running' ? el('span', { class: 'typing', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')) : null],
+    el(
+      'div',
+      { class: 'tm-plan tm-search' },
+      el('div', { class: 'tm-steps' }, stepRow(s)),
+      q.note ? el('div', { class: 'tm-step-note muted' }, q.note) : null,
+      q.status === 'running' && q.activity ? el('div', { class: 'tm-step-note muted' }, `agora: ${q.activity.text}`) : null,
+    ),
+  )
+}
+
 function planItem(run) {
   const steps = run.steps
   const waves = [...new Set(steps.map(s => s.wave))].sort((a, b) => a - b)
@@ -373,7 +400,7 @@ function agenxActs() {
 }
 
 function actionsOf(name) {
-  return (T.run?.steps ?? [])
+  return allSteps(T.run)
     .filter(s => s.agent?.name === name)
     .flatMap(s => (s.log ?? []).map(l => ({ ...l, step: s })))
     .sort((a, b) => a.at - b.at)
@@ -436,6 +463,7 @@ function canalItems() {
   const run = T.run
   const since = T.divider[CANAL] ?? Infinity
   const out = []
+  if (run?.search) out.push({ at: run.search.startedAt ?? 0, node: () => searchItem(run) })
   if (run && run.revision > 0) out.push({ at: run.createdAt ?? 0, node: () => planItem(run) })
   const waves = [...new Set((run?.steps ?? []).map(s => s.wave))].sort((a, b) => a - b)
   for (const w of waves) {
@@ -465,6 +493,9 @@ function canalItems() {
 /** What is going on now: each working agent's line, and the current wave's answers. */
 function liveArea(only) {
   const run = T.run
+  if (run && run.revision === 0 && run.search?.status === 'running' && (!only || only === SCOUT)) {
+    return [el('div', { class: 'tm-live' }, face(SCOUT, 30), el('span', {}, el('b', {}, SCOUT), ` ${run.search.activity?.text ?? 'mapeando o repositório'}`), el('span', { class: 'typing', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')))]
+  }
   if (!run || !['approved', 'running', 'paused'].includes(run.status)) return []
   const waves = [...new Set(run.steps.map(s => s.wave))].sort((a, b) => a - b)
   const wave = waves.find(w => run.steps.some(s => s.wave === w && !isDone(s)))
@@ -567,7 +598,7 @@ function head() {
     return [
       stack(agents.length ? agents : [AGENX], 40),
       el('div', {}, el('div', { class: 'thead-who' }, 'Canal da run'), el('div', { class: 'thead-sub' }, [PERSON, AGENX, ...agents].join(', '), ' · @nome fala com um agente; sem menção, com o agenX')),
-      el('span', { class: 'pill pill-muted thead-pill' }, at >= 0 ? `onda ${at + 1} de ${waves.length}` : run?.status === 'done' ? 'concluída' : `${waves.length} ondas`),
+      el('span', { class: 'pill pill-muted thead-pill' }, run?.revision === 0 && run?.search ? (run.search.status === 'done' ? 'busca pronta' : 'buscando') : at >= 0 ? `onda ${at + 1} de ${waves.length}` : run?.status === 'done' ? 'concluída' : `${waves.length} ondas`),
     ]
   }
   if (t === AGENX) return [face(AGENX, 40), el('div', {}, el('div', { class: 'thead-who' }, 'agenX'), el('div', { class: 'thead-sub' }, 'Coordenador · a mensagem chega na sessão do terminal'))]
@@ -640,7 +671,7 @@ function drawComposer() {
 function drawApproval() {
   const run = T.run
   const bar = $('team-approval')
-  bar.hidden = !(run && run.status === 'awaiting_approval')
+  bar.hidden = !(run && run.status === 'awaiting_approval' && run.revision > 0)
   if (!bar.hidden) $('team-approval-text').textContent = `O agenX aguarda sua aprovação do plano (rev ${run.revision}).`
 }
 
@@ -687,7 +718,7 @@ export function renderTeam({ sid, run, chat, participants, isAlive, isVisible })
   T.isAlive = isAlive
   const wasVisible = T.isVisible
   T.isVisible = Boolean(isVisible)
-  const hasRun = Boolean(run && run.revision > 0)
+  const hasRun = Boolean(run && (run.revision > 0 || run.search))
   $('team-body').hidden = !hasRun
   $('team-empty').hidden = hasRun
   if (!hasRun) return

@@ -52,6 +52,8 @@ const STATUS_PT = {
   awaiting_approval: 'aguardando aprovação',
   approved: 'aprovado',
   running: 'executando',
+  searching: 'buscando',
+  planning: 'montando o plano',
   paused: 'pausado',
   done: 'concluído',
   failed: 'falhou',
@@ -249,6 +251,10 @@ function progressBar(run) {
 
 /** Where the flow stands, in one line: the wave and the step in progress. */
 function stepLine(run) {
+  if (run.status === 'searching' || run.status === 'planning') {
+    const q = run.search
+    return q.status === 'done' ? `Busca pronta · agenX montando o plano` : `Busca · Scout ${q.model}/${q.effort}${q.activity ? ` · ${q.activity}` : ''}`
+  }
   if (run.status === 'done') return `Concluído · ${run.done}/${run.total} etapas`
   if (run.status === 'awaiting_approval') return `Aguardando aprovação · ${run.total} etapas em ${run.waves} onda(s)`
   if (!run.step) return `${run.done}/${run.total} etapas`
@@ -424,7 +430,7 @@ function renderNavPops(active, finished, running) {
 
 // ------------------------------------------------------------ settings, behind the gear
 
-const CONFIG = { profile: null, mode: null }
+const CONFIG = { profile: null, mode: null, searchModel: 'haiku' }
 
 async function loadConfig() {
   try {
@@ -442,6 +448,7 @@ function renderSettings() {
     )
   seg('set-profile', (S.meta?.profiles ?? ['economia', 'equilibrado', 'qualidade']).map(p => [p, p]), CONFIG.profile, 'profile')
   seg('set-mode', [['auto', 'auto'], ...(S.meta?.flowModes ?? []).map(m => [m, S.meta.flowModeLabels?.[m] ?? m])], CONFIG.mode, 'mode')
+  seg('set-search', ['haiku', 'sonnet', 'opus'].map(m => [m, m]), CONFIG.searchModel ?? 'haiku', 'searchModel')
 }
 
 async function saveConfig(patch) {
@@ -541,7 +548,8 @@ async function copy(text) {
 function renderStart() {
   const s = sessionOf(S.sid)
   const run = S.run
-  const isUnderWay = run && run.revision > 0 && !isTerminal(run.status)
+  // A flow under way, or its search before the plan: no new task until it ends.
+  const isUnderWay = run && (run.revision > 0 || run.search) && !isTerminal(run.status)
   const panel = $('start')
   panel.hidden = S.view !== 'flow' || isUnderWay || (!s && !run)
   if (panel.hidden) return
@@ -619,10 +627,13 @@ function render() {
   $('team-badge').hidden = isTeam || !unread
   $('team-badge').textContent = String(unread)
   if (isTeam) return
-  renderStart()
   const run = S.run
   const hasRun = Boolean(run && run.revision > 0)
-  $('empty').hidden = hasRun
+  const isSearching = Boolean(!hasRun && run?.search && !isTerminal(run.status))
+  renderStart()
+  $('search').hidden = !isSearching
+  if (isSearching) renderSearch(run)
+  $('empty').hidden = hasRun || isSearching
   $('content').hidden = !hasRun
   if (!hasRun) return
   renderBanner(run)
@@ -689,6 +700,7 @@ function renderHero(run) {
       el('span', { class: 'chip' }, 'perfil ', run.profile),
       el('span', { class: 'chip' }, 'complexidade', meter),
       run.agent && el('span', { class: 'chip', title: `agente do repo ${run.agent}` }, 'agente: ', S.agent?.name ?? `revisor-${run.agent.split('/')[1]}`),
+      run.search && el('span', { class: 'chip chip-search', style: `--tier:${TIER_VAR[run.search.model]}`, title: 'A busca antes do plano' }, '⌕ busca ', run.search.model, run.search.endedAt ? ` · ${clock(run.search.endedAt - run.search.startedAt)}` : ''),
       run.feedback && el('span', { class: 'chip', style: 'color:var(--accent)' }, 'mudanças pedidas: ', run.feedback),
     ].filter(Boolean),
   )
@@ -701,6 +713,110 @@ function renderHero(run) {
   pause.textContent = run.status === 'paused' ? 'Retomar' : 'Pausar'
   pause.disabled = isTerminal(run.status)
   $('cancel').disabled = isTerminal(run.status)
+}
+
+// ------------------------------------------------------------ the search phase (before the plan)
+
+const SEARCH_TEXT = { running: 'Buscando', done: 'Busca pronta', failed: 'Busca falhou', cancelled: 'Refazendo' }
+const clock = ms => {
+  const s = Math.max(0, Math.round(ms / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+const kTokens = n => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n))
+
+/** Counts what the scout did from its actions: files read, searches, commands. */
+function searchStats(log) {
+  const n = re => log.filter(l => re.test(l.text)).length
+  return { read: n(/^lendo /), searched: n(/^(buscando|procurando|listando)/), ran: n(/^rodando /) }
+}
+
+function renderSearch(run) {
+  const q = run.search
+  const isRunning = q.status === 'running'
+  const isDone = q.status === 'done'
+  const end = q.endedAt ?? Date.now()
+  $('search-goal').textContent = run.goal || q.task || 'Nova tarefa'
+  $('search-hint').textContent = isDone
+    ? 'O Scout terminou de mapear. O agenX está montando o plano com o que ele achou; o fluxo aparece aqui para você aprovar.'
+    : 'O Scout mapeia o repositório num modelo barato para o agenX montar o plano. Nada é mudado nesta fase.'
+  const st = $('search-status')
+  st.textContent = SEARCH_TEXT[q.status] ?? q.status
+  st.className = `status-badge st-search-${q.status}`
+  $('search-clock').textContent = clock(end - q.startedAt)
+
+  const track = [
+    { key: 'busca', label: 'Busca', sub: isDone ? `pronta em ${clock(end - q.startedAt)}` : 'Scout mapeando', state: isDone ? 'done' : 'now' },
+    { key: 'plano', label: 'Plano', sub: isDone ? 'agenX montando' : 'agenX monta com o mapa', state: isDone ? 'now' : 'next' },
+    { key: 'gate', label: 'Sua aprovação', sub: 'o fluxo aparece aqui', state: 'next' },
+  ]
+  $('search-track').replaceChildren(
+    ...track.map((t, i) =>
+      el('li', { class: `strack ${t.state}` }, el('span', { class: 'strack-dot' }, t.state === 'done' ? '✓' : String(i + 1)), el('span', { class: 'strack-text' }, el('b', {}, t.label), el('small', {}, t.sub))),
+    ),
+  )
+
+  const faceBox = $('search-face')
+  if (!faceBox.firstChild) faceBox.append(face('Scout', 46, run))
+  $('search-tier').textContent = ` · Explore · ${q.model}/${q.effort}`
+  $('search-tier').style.setProperty('--tier', TIER_VAR[q.model])
+  $('search-radar').classList.toggle('is-on', isRunning)
+  const now = q.activity?.text
+  $('search-now').replaceChildren(
+    isRunning
+      ? el('span', { class: 'search-now-line' }, el('span', { class: 'pulse' }), now ?? 'começando…')
+      : el('span', { class: 'search-now-line is-done' }, '✓ ', q.note ?? 'mapa entregue ao agenX'),
+  )
+  const log = q.log ?? []
+  const stats = searchStats(log)
+  const tokens = q.usage ? q.usage.input + q.usage.output + q.usage.cacheRead : 0
+  $('search-stats').replaceChildren(
+    ...[
+      ['arquivos lidos', stats.read],
+      ['buscas', stats.searched],
+      ['comandos', stats.ran],
+      ['tokens', tokens ? kTokens(tokens) : '—'],
+    ].map(([label, value]) => el('div', { class: 'sstat' }, el('b', {}, String(value)), el('span', {}, label))),
+  )
+
+  $('search-models').replaceChildren(
+    ...['haiku', 'sonnet', 'opus'].map(m =>
+      el(
+        'button',
+        {
+          type: 'button',
+          role: 'radio',
+          'aria-checked': String(m === q.model),
+          class: `seg-btn${m === q.model ? ' on' : ''}`,
+          style: `--tier:${TIER_VAR[m]}`,
+          onclick: () => m !== q.model && setSearchModel(m),
+        },
+        m,
+      ),
+    ),
+  )
+  $('search-model-hint').textContent = isRunning
+    ? 'Trocar agora para a busca atual e refaz no modelo escolhido. O padrão fica na engrenagem.'
+    : 'Escolher outro modelo refaz a busca com ele antes do plano. O padrão fica na engrenagem.'
+
+  const found = q.found
+  $('search-feed-title').textContent = isDone ? 'Mapa do repositório' : 'O que o Scout está vendo'
+  $('search-feed-count').textContent = isDone ? '' : `${log.length} ${log.length === 1 ? 'ação' : 'ações'}`
+  $('search-feed').replaceChildren(
+    ...(isDone && found
+      ? [
+          el('div', { class: 'smap-areas' }, ...(found.areas ?? []).map(a => el('span', { class: 'chip smap-area' }, el('b', {}, a.name), el('span', { class: 'muted' }, ` ${a.files} arq.`)))),
+          el('dl', { class: 'smap-facts' }, ...(found.facts ?? []).flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)])),
+          found.brain ? el('p', { class: 'smap-brain muted small' }, '🧠 ', found.brain) : null,
+        ]
+      : log
+          .slice(-9)
+          .reverse()
+          .map((l, i) => el('div', { class: `sfeed-row${i === 0 && isRunning ? ' is-now' : ''}` }, el('time', {}, new Date(l.at).toTimeString().slice(0, 5)), el('span', {}, l.text)))),
+  )
+}
+
+async function setSearchModel(model) {
+  if (await post({ type: 'search-model', model })) toast(`Busca no ${model}: o agenX refaz com ele.`)
 }
 
 /** The waves, in order, each with its steps. */

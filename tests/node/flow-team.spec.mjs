@@ -81,7 +81,7 @@ test('who comes after a step: its dependents, else the next wave; an inline step
     { id: 'api', title: 'API', role: 'builder', wave: 2, dependsOn: ['map'], agent: agent('Dev') },
     { id: 'tela', title: 'Tela', role: 'builder', wave: 2, agent: agent('Front') },
     { id: 'qa', title: 'QA', role: 'checker', wave: 3, dependsOn: ['api'], agent: agent('QA') },
-    { id: 'fim', title: 'Fechar', role: 'builder', wave: 4, mode: 'inline' },
+    { id: 'fim', title: 'Fechar', role: 'builder', wave: 4, mode: 'inline', inlineReason: 'sintese' },
   ])
   const at = id => run.steps.find(s => s.id === id)
   assert.deepEqual(nextOfStep(run, at('map')), ['Dev'])
@@ -160,7 +160,8 @@ test('a new default for an agent moves its steps that follow the defaults and un
   )
   apply(run, { type: 'edit-step', stepId: 'a', patch: { model: 'opus', effort: 'high' } }, 3)
   assert.equal(apply(run, { type: 'agent-base', name: 'Dev', band: 'media', base: { model: 'opus', effort: 'high' } }, 4).ok, true)
-  assert.deepEqual(run.steps.map(s => [s.model, s.effort, s.isPinned]), [['opus', 'high', undefined], ['opus', 'high', undefined]])
+  // The band goes up, but the builder role still caps the steps: the pinned one keeps its pin.
+  assert.deepEqual(run.steps.map(s => [s.model, s.effort, s.isPinned]), [['opus', 'high', true], ['sonnet', 'medium', undefined]])
   assert.deepEqual(run.newAgents[0].bands.media, { model: 'opus', effort: 'high' })
 })
 
@@ -178,12 +179,12 @@ const plan = steps => JSON.stringify({ goal: 'Fazer', playbook: 'build', complex
 test('every subagent step names a team agent; the agenX’s own steps need none', () => {
   const err = fails('s-cli', ['plan'], plan([{ id: 'a', title: 'A', role: 'builder', wave: 1 }]))
   assert.match(err, /etapa a: toda etapa de subagente roda como um agente do time/)
-  assert.match(cli('s-cli', ['plan'], plan([{ id: 'a', title: 'A', agentName: 'Dev', wave: 1 }, { id: 'b', title: 'B', mode: 'inline', role: 'builder', wave: 2 }])), /aguardando aprovação/)
+  assert.match(cli('s-cli', ['plan'], plan([{ id: 'a', title: 'A', agentName: 'Dev', wave: 1 }, { id: 'b', title: 'B', mode: 'inline', inlineReason: 'sintese', role: 'builder', wave: 2 }])), /aguardando aprovação/)
 })
 
 test('a finished step whose agent kept quiet gets its handoff from the agenX, once; one that spoke gets none', () => {
   const sid = 's-hand'
-  cli(sid, ['plan'], plan([{ id: 'api', title: 'API', agentName: 'Dev', wave: 1 }, { id: 'qa', title: 'Testar', agentName: 'QA', wave: 2, dependsOn: ['api'] }, { id: 'fim', title: 'Fechar', mode: 'inline', role: 'builder', wave: 3 }]))
+  cli(sid, ['plan'], plan([{ id: 'api', title: 'API', agentName: 'Dev', wave: 1 }, { id: 'qa', title: 'Testar', agentName: 'QA', wave: 2, dependsOn: ['api'] }, { id: 'fim', title: 'Fechar', mode: 'inline', inlineReason: 'sintese', role: 'builder', wave: 3 }]))
   cli(sid, ['approve'])
   cli(sid, ['step', 'api', 'running'])
   const out = cli(sid, ['step', 'api', 'done', '--note', 'rota /health pronta'])
@@ -221,8 +222,8 @@ test('the Fluxo tab lists the team, gives a step an agent by name and saves a ti
   assert.equal(r.run.steps[0].isPinned, true)
   r = await post(sid, { type: 'save-agent-default', stepId: 'api' })
   assert.equal(r.ok, true, r.error)
-  assert.match(r.text, /QA: opus\/xhigh é o padrão na faixa média/)
-  assert.equal(r.run.steps[0].isPinned, undefined)
+  assert.match(r.text, /QA: opus\/xhigh é o padrão na faixa média; o papel checker limita as etapas a sonnet\/high, então esta fica fixada em opus\/xhigh/)
+  assert.equal(r.run.steps[0].isPinned, true)
   const text = readFileSync(join(AGENTS, 'QA.md'), 'utf8')
   assert.match(text, /^media: opus\/xhigh$/m)
   assert.match(text, /^\| média \(4–6\) \| opus\/xhigh \|$/m)
@@ -264,15 +265,75 @@ test('the gear in the icon bar reads and changes the defaults of the next tasks,
   const before = await get()
   assert.ok(['economia', 'equilibrado', 'qualidade'].includes(before.profile))
   let r = await (await set({ profile: 'qualidade', mode: 'pensativo' })).json()
-  assert.deepEqual(r.config, { profile: 'qualidade', mode: 'pensativo' })
-  assert.deepEqual(await get(), { profile: 'qualidade', mode: 'pensativo' })
+  assert.deepEqual(r.config, { profile: 'qualidade', mode: 'pensativo', searchModel: 'haiku' })
+  assert.deepEqual(await get(), { profile: 'qualidade', mode: 'pensativo', searchModel: 'haiku' })
   const saved = JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8'))
   assert.equal(saved.profile, 'qualidade')
   assert.equal(saved.mode, 'pensativo')
   r = await (await set({ mode: 'auto' })).json()
-  assert.deepEqual(r.config, { profile: 'qualidade', mode: 'auto' })
+  assert.deepEqual(r.config, { profile: 'qualidade', mode: 'auto', searchModel: 'haiku' })
+  r = await (await set({ searchModel: 'sonnet' })).json()
+  assert.equal(r.config.searchModel, 'sonnet')
+  assert.equal(JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')).searchModel, 'sonnet')
+  assert.equal((await set({ searchModel: 'gpt' })).status, 400)
+  await set({ searchModel: 'haiku' })
   assert.equal((await set({ mode: 'turbo' })).status, 400)
   assert.equal((await set({ profile: 'máximo' })).status, 400)
   assert.equal((await set({ profile: 'economia' }, 'http://evil.test')).status, 403)
   assert.equal((await get()).profile, 'qualidade')
+})
+
+test('the search before the plan: the CLI opens it, the dashboard sees it and changes its model', async () => {
+  const sid = 's-search'
+  const out = cli(sid, ['search', 'start', '--task', 'Webhook duplicado'])
+  assert.match(out, /SEARCH_MODEL: haiku/)
+  assert.match(out, /description "agenx:busca Mapear o repositório", subagent_type Explore, model haiku, effort low/)
+  assert.match(out, /chat send --as Scout/)
+  cli(sid, ['chat', 'send', '--as', 'agenX', 'Comecei pela busca.'])
+  let snap = await (await fetch(`${BASE}/api/runs/${sid}`)).json()
+  assert.equal(snap.run.revision, 0)
+  assert.equal(snap.run.search.status, 'running')
+  assert.deepEqual(snap.participants.slice(0, 3), ['agenX', 'Você', 'Scout'])
+  assert.equal(snap.chat.at(-1).text, 'Comecei pela busca.')
+  const card = (await (await fetch(`${BASE}/api/sessions`)).json()).sessions
+  assert.ok(Array.isArray(card))
+
+  const r = await post(sid, { type: 'search-model', model: 'sonnet' })
+  assert.equal(r.ok, true, r.error)
+  assert.equal(r.run.search.status, 'cancelled')
+  assert.equal(r.run.search.model, 'sonnet')
+  assert.match(cli(sid, ['status']), /trocada pelo usuário[\s\S]*search start --model sonnet/)
+  assert.match(fails(sid, ['search', 'done', '--note', 'x']), /trocada para sonnet/)
+
+  assert.match(cli(sid, ['search', 'start', '--model', 'sonnet']), /SEARCH_MODEL: sonnet/)
+  snap = await (await fetch(`${BASE}/api/runs/${sid}`)).json()
+  assert.equal(snap.run.search.attempts.length, 1)
+  assert.equal(snap.run.goal, 'Webhook duplicado', 'the redo keeps the task')
+  const map = join(HOME, 'mapa.json')
+  writeFileSync(map, JSON.stringify({ areas: [{ name: 'src/webhooks', files: 4 }], facts: [['Stack', 'Node 24']], brain: 'nada' }))
+  cli(sid, ['search', 'done', '--note', 'Duas áreas, sem testes do webhook.', '--file', map])
+  snap = await (await fetch(`${BASE}/api/runs/${sid}`)).json()
+  assert.equal(snap.run.search.status, 'done')
+  assert.deepEqual(snap.run.search.found.areas, [{ name: 'src/webhooks', files: 4 }])
+
+  cli(sid, ['plan'], plan([{ id: 'api', title: 'API', agentName: 'Dev', wave: 1 }]))
+  snap = await (await fetch(`${BASE}/api/runs/${sid}`)).json()
+  assert.equal(snap.run.revision, 1)
+  assert.equal(snap.run.search.status, 'done', 'the plan keeps the search for the history')
+  assert.match(fails(sid, ['search', 'start']), /já tem plano/)
+  assert.equal((await post(sid, { type: 'search-model', model: 'opus' })).ok, false)
+})
+
+test('the search panel goes away once the plan exists: its hidden attribute wins over its display', () => {
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard', 'styles.css'), 'utf8')
+  assert.match(css, /\.search-phase\[hidden\]\s*\{\s*display:\s*none;?\s*\}/)
+})
+
+test('an execution agent the brain lacks is proposed from the plugin when the plan names it', () => {
+  const sid = 's-builtin'
+  cli(sid, ['plan'], plan([{ id: 'fim', title: 'Commits e corpo da PR', agentName: 'Integrador', wave: 1 }]))
+  const run = JSON.parse(cli(sid, ['status', '--json']))
+  assert.deepEqual(run.newAgents.map(a => [a.name, a.scope, a.role]), [['Integrador', 'global', 'builder']])
+  assert.equal(run.steps[0].agent.name, 'Integrador')
+  assert.match(run.newAgents[0].instructions, /nunca faz: git push/)
 })

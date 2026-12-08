@@ -5160,3 +5160,439 @@ body {
 #finished-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr));
 }
+
+/* ------------------------------------------------------------ search phase (before the plan) */
+
+.search-phase[hidden] {
+  display: none;
+}
+
+.search-phase {
+  display: grid;
+  gap: 16px;
+  --scan: var(--haiku);
+}
+
+.search-hero {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--scan) 22%, transparent) 1px, transparent 1.5px) 0 0 / 18px 18px,
+    var(--panel);
+}
+
+.search-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--scan) 14%, transparent) 50%, transparent 70%);
+  transform: translateX(-100%);
+  animation: sweep 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.search-phase:has(.st-search-done) .search-hero::after {
+  animation: none;
+  opacity: 0;
+}
+
+@keyframes sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.search-hero h1 {
+  font-family: var(--display);
+  font-size: 26px;
+  margin: 4px 0 6px;
+}
+
+.search-hero p {
+  max-width: 70ch;
+  margin: 0;
+}
+
+.search-hero-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  position: relative;
+  z-index: 1;
+}
+
+.search-clock {
+  font-size: 22px;
+  color: var(--text);
+}
+
+.st-search-running {
+  color: var(--scan);
+  background: color-mix(in srgb, var(--scan) 14%, transparent);
+}
+
+.st-search-done {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+
+.st-search-failed {
+  color: var(--bad);
+  background: color-mix(in srgb, var(--bad) 14%, transparent);
+}
+
+.st-search-cancelled {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+/* the three steps before the flow: dashed, unlike the waves' road */
+.search-track {
+  list-style: none;
+  margin: 0;
+  padding: 4px 6px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0;
+}
+
+.strack {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  position: relative;
+  padding-right: 16px;
+}
+
+.strack:not(:last-child)::after {
+  content: '';
+  flex: 1;
+  height: 0;
+  border-top: 2px dashed var(--border);
+  margin-left: 6px;
+}
+
+.strack.done:not(:last-child)::after {
+  border-top-color: var(--ok);
+}
+
+.strack-dot {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  flex: none;
+  background: var(--panel-2);
+  color: var(--muted);
+  border: 2px dashed var(--border);
+}
+
+.strack.now .strack-dot {
+  color: var(--scan);
+  border: 2px solid var(--scan);
+  background: color-mix(in srgb, var(--scan) 12%, var(--panel));
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--scan) 50%, transparent);
+  animation: ping 1.8s ease-out infinite;
+}
+
+.strack.done .strack-dot {
+  color: var(--ok);
+  border: 2px solid var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, var(--panel));
+}
+
+@keyframes ping {
+  to {
+    box-shadow: 0 0 0 12px transparent;
+  }
+}
+
+.strack-text {
+  display: grid;
+  line-height: 1.25;
+}
+
+.strack-text small {
+  color: var(--muted);
+}
+
+.strack.next .strack-text b {
+  color: var(--muted);
+}
+
+.search-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 0.9fr) 1.4fr;
+  gap: 16px;
+}
+
+.search-scout {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
+
+.search-scout-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.search-scout-head strong {
+  font-family: var(--display);
+  font-size: 18px;
+}
+
+.search-scout-head #search-tier {
+  color: var(--tier);
+}
+
+.search-face {
+  display: grid;
+  place-items: center;
+}
+
+.radar {
+  margin-left: auto;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  position: relative;
+  border: 1px solid color-mix(in srgb, var(--scan) 40%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--scan) 25%, transparent) 2px, transparent 3px);
+}
+
+.radar i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--scan) 30%, transparent);
+  transform: scale(0.35);
+  opacity: 0;
+}
+
+.radar.is-on i {
+  animation: ripple 2.4s ease-out infinite;
+}
+
+.radar.is-on i:nth-child(2) {
+  animation-delay: 0.8s;
+}
+
+.radar.is-on i:nth-child(3) {
+  animation-delay: 1.6s;
+}
+
+.radar.is-on::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, color-mix(in srgb, var(--scan) 45%, transparent), transparent 30%);
+  animation: tspin 2s linear infinite;
+}
+
+@keyframes ripple {
+  0% {
+    transform: scale(0.35);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.15);
+    opacity: 0;
+  }
+}
+
+.search-now {
+  background: var(--panel-2);
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+
+.search-now-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.search-now-line.is-done {
+  font-family: inherit;
+  color: var(--ok);
+}
+
+.pulse {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--scan);
+  flex: none;
+  animation: glow 1.4s ease-in-out infinite;
+}
+
+.search-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.sstat {
+  display: grid;
+  gap: 2px;
+  background: var(--panel-2);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+
+.sstat b {
+  font-family: var(--display);
+  font-size: 20px;
+}
+
+.sstat span {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.search-model {
+  display: grid;
+  gap: 8px;
+}
+
+.search-model p {
+  margin: 0;
+}
+
+.seg {
+  display: inline-flex;
+  background: var(--panel-2);
+  border-radius: 999px;
+  padding: 3px;
+  gap: 2px;
+  width: max-content;
+}
+
+.seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.seg-btn:hover {
+  color: var(--tier);
+}
+
+.seg-btn.on {
+  color: var(--on-accent);
+  background: var(--tier);
+}
+
+.search-feed {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 10px;
+  min-height: 320px;
+}
+
+.search-feed-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.search-feed-body {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+}
+
+.sfeed-row {
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.sfeed-row time {
+  opacity: 0.7;
+}
+
+.sfeed-row.is-now {
+  color: var(--text);
+  background: color-mix(in srgb, var(--scan) 10%, transparent);
+}
+
+.smap-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.smap-area {
+  font-size: 13px;
+  padding: 5px 12px;
+}
+
+.smap-area b {
+  color: var(--text);
+}
+
+.smap-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 8px 0 0;
+}
+
+.smap-facts dt {
+  color: var(--muted);
+}
+
+.smap-facts dd {
+  margin: 0;
+}
+
+.smap-brain {
+  margin: 6px 0 0;
+}
+
+.chip-search {
+  color: var(--tier);
+}
+
+.tm-search .tm-step-note {
+  margin-top: 6px;
+}
+
+@media (max-width: 1100px) {
+  .search-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.st-searching {
+  color: var(--haiku);
+  background: color-mix(in srgb, var(--haiku) 14%, transparent);
+}
+
+.st-planning {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}

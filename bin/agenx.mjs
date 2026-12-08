@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { AGENT_NAME, AGENT_REPO, BANDS, CHAT_PERSON, CHAT_AGENX, EFFORTS, brainFolder, FLOW_MODES, FLOW_MODE_PT, agentBlock, MODELS, PROFILES, ROLES, agentName, bandOf, defaultsFor, escalate, nextAgentsOf, parseFlowMode, parseTier, summarize, teamBlock, validatePlan } from '../core/run-core.ts'
+import { AGENT_NAME, AGENT_REPO, BANDS, CHAT_PERSON, CHAT_AGENX, EFFORTS, INLINE_REASONS, SCOUT, SEARCH_DEFAULT, SEARCH_TAG, isSearching, brainFolder, FLOW_MODES, FLOW_MODE_PT, agentBlock, MODELS, PROFILES, ROLES, agentName, bandOf, defaultsFor, escalate, nextAgentsOf, parseFlowMode, parseTier, summarize, teamBlock, validatePlan } from '../core/run-core.ts'
 import { HOME, agentFile, enqueue, ensureConfig, listAgents, migrateAgents, modAlive, readAgent, readConfig, readJson, readRun, submit } from './lib/store.mjs'
 import { BRAIN_DIR, ensureAgentRepos, ensureBrain, ensureRepo, findNote, search as searchBrain, section } from './lib/brain.mjs'
 import { agentRel, createApprovedAgents, findAgent, listBrainAgents, migrateReviewers, sessionStartedAt, stepAgentFor, syncNative, teamReport } from './lib/agents.mjs'
@@ -31,7 +31,9 @@ Uso: node agenx.mjs <comando> [args] --session <id>
   approve                       aprovação dada pelo usuário no chat
   reject --reason "..."         o usuário pediu mudanças
   edit <etapa> [--model m] [--effort e] [--title t] [--role r] [--mode agent|inline] [--wave n] [--agent-type t] [--depends a,b]
-  add --id x --title t --role r [--wave n] [--model m] [--effort e] [--mode m] [--after etapa]
+  search start [--task t] [--model m]   abre a busca antes do plano (o Scout, no modelo da engrenagem)
+  search done --note n [--file mapa.json] | search failed --note n
+  add --id x --title t --role r [--wave n] [--model m] [--effort e] [--mode m] [--inline-reason ok|humano|sintese|direct] [--after etapa]
   remove <etapa>
   profile <economia|equilibrado|qualidade>   o perfil escolhe o tamanho do modelo
   mode <rapido|padrao|pensativo>            o modo escolhe o effort (e o formato do fluxo)
@@ -164,6 +166,15 @@ function createAgents(run) {
   }
 }
 
+/** The execution agents the plugin ships (Integrador, Testador, Dev): skills/agenx/references/agents/execucao.json. */
+function builtinAgents() {
+  try {
+    return JSON.parse(readFileSync(join(ROOT, 'skills', 'agenx', 'references', 'agents', 'execucao.json'), 'utf8'))
+  } catch {
+    return []
+  }
+}
+
 /**
  * Fills each step's brain agent (`agentName`) and where each proposed agent's note goes. A name not in
  * the brain nor among the plan's new agents is an error, and so is a new agent that already exists.
@@ -174,6 +185,14 @@ function resolveAgents(plan, sid) {
   const startedAt = sessionStartedAt(sid)
   const complexity = Math.max(0, Math.min(10, Number(plan.complexity ?? 0) || 0))
   const proposed = new Map()
+  // The execution agents ship with the plugin: a plan that names one the brain lacks proposes it, and it
+  // goes to the brain with the approval like any new agent.
+  const named = new Set((Array.isArray(plan.steps) ? plan.steps : []).map(s => String(s?.agentName ?? '').trim().toLowerCase()).filter(Boolean))
+  const offered = new Set((Array.isArray(plan.newAgents) ? plan.newAgents : []).map(a => String(a?.name ?? '').trim().toLowerCase()))
+  for (const b of builtinAgents()) {
+    const key = b.name.toLowerCase()
+    if (named.has(key) && !offered.has(key) && !findAgent(b.name, repo)) (plan.newAgents ??= []).push(structuredClone(b))
+  }
   for (const a of Array.isArray(plan.newAgents) ? plan.newAgents : []) {
     const name = String(a?.name ?? '').trim()
     if (!AGENT_NAME.test(name)) continue // validatePlan says why
@@ -270,6 +289,9 @@ function openBrowser(url) {
   spawn(cmd, argv, { detached: true, stdio: 'ignore', windowsHide: true }).unref()
 }
 
+/** The search's model: the gear's choice in config.json, else haiku. */
+const searchModelOf = cfg => (MODELS.includes(cfg?.searchModel) ? cfg.searchModel : SEARCH_DEFAULT.model)
+
 const patchFrom = f => {
   const patch = {}
   if (typeof f.model === 'string') patch.model = f.model
@@ -314,7 +336,8 @@ switch (command) {
         `FIRST_RUN: ${existsSync(join(HOME, 'config.json')) ? 'no' : 'yes'}`,
         `DASHBOARD: ${dashboardUrl(sid)}${isUp ? '' : ` (não subiu na porta ${port()}; rode \`dashboard\` para ver o erro)`}`,
         `PAINEL: ${modAlive(sid) ? 'ativo' : 'o mod ainda não respondeu (o painel abre quando ele ativar)'}`,
-        `CURRENT_RUN: ${run && run.revision > 0 ? `${run.status} · rev ${run.revision} · ${run.goal}` : 'none'}`,
+        `CURRENT_RUN: ${run && run.revision > 0 ? `${run.status} · rev ${run.revision} · ${run.goal}` : isSearching(run) ? `busca ${run.search.status} · ${run.goal}` : 'none'}`,
+        `SEARCH_MODEL: ${searchModelOf(cfg)}`,
         `DEFAULT_MODE: ${configMode(cfg)}`,
         `DEFAULT_PROFILE: ${PROFILES.includes(cfg.profile) ? cfg.profile : 'equilibrado'}`,
         `DEFAULT_OWNER: ${typeof cfg.defaultOwner === 'string' && cfg.defaultOwner ? cfg.defaultOwner : 'none'}`,
@@ -364,6 +387,37 @@ switch (command) {
     const isUp = await ensureServer()
     console.log(`\nDashboard: ${dashboardUrl(session())}${isUp ? '' : ' (o servidor não subiu; rode `dashboard`)'}`)
     break
+  }
+  case 'search': {
+    // The search before the plan: a scout on a cheap model maps the repo for the agenX.
+    const sub = args[0]
+    if (sub === 'start') {
+      const model = typeof flags.model === 'string' ? flags.model : searchModelOf(readConfig())
+      if (!MODELS.includes(model)) die(`modelo inválido: ${model} (${MODELS.join('|')})`)
+      const r = await send({ type: 'search-start', task: typeof flags.task === 'string' ? flags.task : undefined, model, effort: SEARCH_DEFAULT.effort }, { quiet: true })
+      const q = r.run.search
+      console.log([
+        `SEARCH_MODEL: ${q.model}`,
+        `SEARCH_EFFORT: ${q.effort}`,
+        `Lance agora uma chamada Agent: description "agenx:${SEARCH_TAG} Mapear o repositório", subagent_type ${SEARCH_DEFAULT.agentType}, model ${q.model}, effort ${q.effort}.`,
+        `No prompt: a tarefa, o que mapear (áreas e nº de arquivos, stack, testes e comandos, padrões a seguir, riscos), que não muda nada, e que pode falar no chat com: node "${join(ROOT, 'bin', 'agenx.mjs')}" --session ${session()} chat send --as ${SCOUT} "<mensagem curta>".`,
+        `Quando ele voltar: <CLI> search done --note "<1 frase>" --file <mapa.json>  (mapa: {"areas":[{"name","files"}],"facts":[["Stack","…"]],"brain":"…"}).`,
+      ].join('\n'))
+      break
+    }
+    if (sub === 'done' || sub === 'failed') {
+      let found
+      if (typeof flags.file === 'string') {
+        try {
+          found = JSON.parse(readFileSync(flags.file, 'utf8'))
+        } catch (err) {
+          die(`mapa inválido em ${flags.file}: ${err.message}`)
+        }
+      }
+      await send({ type: 'search-end', status: sub, note: typeof flags.note === 'string' ? flags.note : undefined, found })
+      break
+    }
+    die('search start [--task t] [--model m] | search done --note "..." [--file mapa.json] | search failed --note "..."')
   }
   case 'status': {
     const run = readRun(session())
@@ -417,6 +471,11 @@ switch (command) {
   }
   case 'add': {
     const step = { id: flags.id, title: flags.title, role: flags.role ?? 'builder', ...patchFrom(flags) }
+    if (step.mode === 'inline') {
+      // The agenX does a step itself only for a named reason; the rest goes to an agent.
+      if (typeof flags['inline-reason'] !== 'string') die(`etapa inline precisa de --inline-reason (${INLINE_REASONS.join('|')}); o resto vai para um agente do time`)
+      step.inlineReason = flags['inline-reason']
+    }
     await send({ type: 'add-step', step, after: typeof flags.after === 'string' ? flags.after : undefined })
     break
   }
@@ -488,7 +547,7 @@ switch (command) {
   case 'chat': {
     const sid = session()
     const run = readRun(sid)
-    if (!run || run.revision === 0) die('não há plano nesta sessão')
+    if (!run || (run.revision === 0 && !run.search)) die('não há plano nesta sessão')
     const sub = args[0]
     if (sub === 'log') {
       const all = readChat(sid)

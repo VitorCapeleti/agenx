@@ -16,7 +16,7 @@ Objetivo: achar erros e vulnerabilidades numa PR, avaliar se o código é limpo 
 
 Grave o `flowMode` e o `profile` (ver "Modo e perfil" no SKILL.md; sem modo pedido e com `DEFAULT_MODE: auto`, sugira pelo tamanho e pelas áreas da PR). Cada modo pede um formato:
 
-- `rapido` (code review rápido): `contexto` → uma etapa `checker` só, que audita e roda os testes da área mudada (`auditoria` com role `checker`, remova `testes` e `validacoes`, ajuste `dependsOn`) → `comentario`. Achados só com evidência no diff; o que não der para confirmar vai como pergunta no comentário.
+- `rapido` (code review rápido): `contexto` → uma etapa `checker` só, que audita e roda os testes da área mudada (`auditoria` com role `checker`, remova `testes` e `validacoes`, ajuste `dependsOn`) → `comentario` → `publicar`. Achados só com evidência no diff; o que não der para confirmar vai como pergunta no comentário.
 - `padrao`: o template como está.
 - `pensativo`: o template com `validacoes` em `checker-critical`, testes completos (suíte inteira, typecheck, lint, build) e cada achado reproduzido antes de entrar no comentário.
 
@@ -32,7 +32,7 @@ Depois, olhe o tamanho e as áreas da PR e ajuste; diga o ajuste no `rationale`:
 
 Inclua no prompt: objetivo e critério de pronto da etapa; caminhos (worktree, arquivo do agente); o briefing das ondas anteriores; e as regras. Comece o prompt com o `AGENT_BLOCK` (de `<CLI> agent` ou `<CLI> status`), copiado igual, e uma linha em branco: ele manda o subagente ler o arquivo do agente, que traz o papel e o contexto do repo. Não cole o conteúdo do arquivo.
 
-As etapas de subagente rodam como o Revisor QA do repo (`"agentName": "Revisor QA"` no template), então depois do `AGENT_BLOCK` vem o `TEAM_BLOCK` dele (também do `status`): é com ele que o revisor fala no canal e na DM. O papel de cada etapa continua o do template; o modelo e o effort saem da faixa do Revisor QA, e o usuário pode baixá-los por etapa na aba Fluxo.
+As etapas de análise rodam como o Revisor QA do repo (`"agentName": "Revisor QA"` no template), então depois do `AGENT_BLOCK` vem o `TEAM_BLOCK` dele (também do `status`): é com ele que o revisor fala no canal e na DM. O modelo e o effort vêm do **papel** de cada etapa, e a faixa do Revisor QA é só o teto: `contexto` (researcher) roda em sonnet/medium, `testes` e `validacoes` (checker) em sonnet/high e só a `auditoria` (checker-critical) em opus. O comentário é montado pelo Integrador (agente global de execução). O usuário pode mudar tudo por etapa na aba Fluxo.
 
 - não fazer commit, push nem abrir PR;
 - não comentar, aprovar nem alterar nada na PR/GitHub (só leitura via `gh`);
@@ -65,9 +65,13 @@ Pronto quando: o Contexto do agente está atualizado e entrega um **briefing** c
 
 Receba os achados e as saídas das duas etapas da onda 2. Para cada achado, tente refutá-lo: releia o código, busque usos, e tente reproduzir com teste temporário **sem commit** no worktree, guardando a saída real. Descarte falsos positivos, ajuste severidades e registre o que não deu para reproduzir. Pronto quando entrega a lista final confirmada (achado, severidade, evidência com saída real, recomendação) e a lista dos descartados com o motivo.
 
-## Onda 4: `comentario` (inline, o próprio agenX)
+## Onda 4: `comentario` (Integrador)
 
-1. Monte o comentário seguindo o arquivo `REVIEW_COMMENT` de `<CLI> session` (o padrão local do usuário, se ele criou um; senão [review-comment.md](review-comment.md)) e salve em arquivo temporário (no scratchpad). Antes de mostrar, tire das saídas coladas segredos, tokens e caminhos locais da sua máquina.
+O Integrador monta o comentário a partir da lista final da `validacoes`, seguindo o arquivo `REVIEW_COMMENT` de `<CLI> session` (o padrão local do usuário, se ele criou um; senão [review-comment.md](review-comment.md)). Passe no prompt o caminho desse arquivo, a lista confirmada e o caminho do arquivo de saída (no seu scratchpad). Ele tira das saídas coladas segredos, tokens e caminhos locais e **não publica nada**. Pronto quando o arquivo existe e segue o padrão.
+
+## Onda 5: `publicar` (inline, `inlineReason: ok`)
+
+1. Leia o arquivo do Integrador e confira que ele segue o padrão e não tem segredos nem caminhos locais.
 2. Mostre o texto ao usuário no chat e **espere o ok explícito** (encerre o turno; a etapa fica `running`). Aplique ajustes que ele pedir. Aprovar o plano no gate não vale como ok para publicar.
 3. Só então publique: `gh pr review <N> -R <repo> --comment --body-file <arquivo>`. Nunca `--approve`; `--request-changes` só se o usuário mandar.
 4. Atualize o agente do repo (`AGENT_FILE`): frontmatter `atualizado`, `ultima_revisao` e `prs_revisadas`; uma linha no Histórico de revisões (`- #N (AAAA-MM-DD): veredito`); e as armadilhas aprendidas (falsos positivos, comandos que funcionaram) em Armadilhas conhecidas. Reescreva, não só anexe; nada de segredos. Não altere o Papel.
@@ -78,7 +82,7 @@ Pronto quando o comentário foi publicado (ou o usuário decidiu não publicar),
 ## Fechamento e interrupção
 
 - No fechamento normal do SKILL.md, não rode os testes de novo (o worktree já foi removido): o `finish --summary` traz o veredito e se o comentário foi publicado.
-- Se a run for cancelada (`stop`, dashboard) ou falhar antes da onda 4: remova o worktree (passo 5 acima) e não publique nada.
+- Se a run for cancelada (`stop`, dashboard) ou falhar antes da onda 5: remova o worktree (passo 5 acima) e não publique nada.
 
 ## Agente do repo
 
@@ -86,7 +90,7 @@ Arquivo: `~/.claude/agenx/cerebro/<repo>/Agentes/Revisor QA.md`, uma nota do cé
 
 Com `"agent": "<owner/repo>"` no plano, toda etapa `agent` da run começa pelo `AGENT_BLOCK`, o bloco `<agente-do-repo repo="..." arquivo="...">` que manda o subagente ler o arquivo. O texto do bloco é fixo por repo, e não muda quando o arquivo muda, então várias sessões do mesmo repo rodam em paralelo sem atrapalhar umas às outras. Escreva o bloco você mesmo, igual ao que a CLI imprime. Se ele faltar, o mod o acrescenta, mas no modo automático uma chamada alterada por hook é recusada e precisa ser reenviada.
 
-Quem edita: a onda 1 atualiza o Contexto e a onda 4 fecha o ciclo. É a única nota do cérebro que um subagente escreve (a de contexto); o resto do cérebro segue as regras do SKILL.md. Os achados da revisão que valem além da PR (um bug real do repo, uma decisão, uma armadilha) vão para as notas do repositório no fechamento. Alvo: menos de 150 linhas com tudo preenchido. Histórico: 1 linha por PR. Reescreva a cada revisão; nunca grave segredos.
+Quem edita: a onda 1 atualiza o Contexto e a onda 5 fecha o ciclo. É a única nota do cérebro que um subagente escreve (a de contexto); o resto do cérebro segue as regras do SKILL.md. Os achados da revisão que valem além da PR (um bug real do repo, uma decisão, uma armadilha) vão para as notas do repositório no fechamento. Alvo: menos de 150 linhas com tudo preenchido. Histórico: 1 linha por PR. Reescreva a cada revisão; nunca grave segredos.
 
 ## Vários repositórios / sessão pai
 

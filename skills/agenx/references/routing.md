@@ -44,11 +44,11 @@ Escolha o primeiro que encaixa; `review` tem precedência sobre todos (revisar u
 
 | playbook | quando | fluxo típico |
 |---|---|---|
-| `direct` | nota ≤ 2, tarefa clara | 1 etapa `inline` |
+| `direct` | nota ≤ 2, tarefa clara | 1 etapa `inline` (`inlineReason: "direct"`) |
 | `rescue` | algo quebrado, bug, falha de teste | scout (haiku/low) → fixer (sonnet) → checker |
-| `research` | a entrega é uma resposta, não código | scouts/researchers em paralelo → síntese `inline` |
+| `research` | a entrega é uma resposta, não código | scouts/researchers em paralelo → síntese `inline` (`sintese`) |
 | `review` | a tarefa é revisar/auditar uma PR (achar erros e vulnerabilidades, dizer se pode mergear) | segue [review.md](review.md): contexto (via agente do repo) → auditoria + testes em paralelo → validações → comentário; template em `plans/review-pr.json` |
-| `audit` | revisar/auditar muitos arquivos, só leitura | vários scouts ou checkers em paralelo, um por área → síntese `inline` |
+| `audit` | revisar/auditar muitos arquivos, só leitura | vários scouts ou checkers em paralelo, um por área → síntese `inline` (`sintese`) |
 | `scout-then-build` | nota 3–5, escopo claro | scout → builder → checker |
 | `plan-build-check` | nota ≥ 6, ou ambíguo, ou risco alto | scout → planner (opus/high) → builders em paralelo por área → checker (crítico se risco alto) |
 
@@ -56,10 +56,18 @@ Escolha o primeiro que encaixa; `review` tem precedência sobre todos (revisar u
 
 - **Builder**: `builder-simple` para mudança mecânica (renomear, ajustar config, CRUD seguindo um padrão que já existe); `builder` para o caso comum; `builder-complex` quando cruza camadas ou exige decisão de design no caminho.
 - **Checker**: `checker-critical` quando o playbook ou o risco pede (dados, auth, segurança); senão `checker`.
-- **Inline** (o próprio agenX, no modelo da sessão): síntese final, integração entre etapas, decisões que precisam do contexto da conversa. Etapa inline não lança subagente.
+- **Inline** (o próprio agenX, no modelo da sessão, o mais caro do fluxo): só com um `inlineReason`, e a CLI recusa sem ele:
+  - `ok`: ação que precisa do ok do usuário e que você executa: `git push`, `gh pr create`/`ready`, publicar comentário, falar com o PO no GitHub, mover o Trello. Só a ação: o que vem antes dela é de um agente;
+  - `humano`: passo que o usuário faz (você para e entrega o comando);
+  - `sintese`: a síntese final curta, juntando o que as etapas entregaram;
+  - `direct`: o playbook `direct` inteiro.
+  Todo o resto é de um agente, mesmo quando parece rápido: worktree e branch (`Integrador`), rodar baterias e portões (`Testador`), aplicar achados e correções (`Dev`), code review (um checker), commits, corpo da PR, comentário e acompanhar o CI (`Integrador`).
+- **Agentes de execução** (globais, no cérebro): `Integrador` (commits, corpo da PR, comentário, CI; nunca publica), `Testador` (baterias de verificação) e `Dev` (muda código). Eles vêm com o plugin (`references/agents/execucao.json`): se o cérebro ainda não os tem, a CLI os propõe sozinha quando o plano usa o nome deles, e eles vão para o cérebro com a aprovação. Use-os antes de propor um agente novo.
+- **Git e GitHub:** o `Integrador` prepara (commits, texto em arquivo, estado do CI) e você publica numa etapa `inline` com `inlineReason: "ok"` logo depois, com o ok do usuário. Por isso, num fluxo que termina em PR, as duas últimas etapas costumam ser `integrar` (Integrador) → `publicar` (inline ok).
 - Prefira **menos etapas**: cada subagente começa sem contexto e paga para se orientar. Não divida o que um único builder faz bem.
 - **Toda etapa de subagente é um agente do time** (`agentName`): um do cérebro (`<CLI> agents`) ou um novo, proposto em `newAgents`. O papel da tabela vem do agente; ele guia a escolha do agente e as faixas de um agente novo. Só as etapas `inline` (o agenX) ficam sem agente.
-- Perfil: o que o usuário pediu, senão `DEFAULT_PROFILE`. `economia` desce um tier de modelo, `qualidade` sobe um; o effort fica com o modo.
+- Perfil: o que o usuário pediu, senão `DEFAULT_PROFILE`. `economia` desce um tier de modelo, `qualidade` sobe um; o effort fica com o modo. Em `economia`, nada passa de sonnet no plano, nem fixado à mão, exceto `planner` e `checker-critical` (a CLI baixa sozinha); acima disso, só o usuário, editando no dashboard ou pedindo.
+- **Papel × agente:** o modelo e o effort de uma etapa são os do **papel** (pelo perfil e pelo modo), limitados pela faixa do agente: cada um fica no menor dos dois. O agente traz o contexto; o papel diz quanto a etapa custa. Por isso, escolha o papel da etapa pelo trabalho dela (`"role"` na etapa), mesmo com um agente forte: o Revisor QA numa etapa `researcher` roda em sonnet/medium.
 
 ## Formato do plano (`plan --file`)
 
@@ -105,5 +113,6 @@ Escolha o primeiro que encaixa; `review` tem precedência sobre todos (revisar u
 }
 ```
 
-- `agentName`: obrigatório em toda etapa que não é `inline`; um agente do time (`<CLI> agents`) ou um dos `newAgents`. O agente substitui o papel: sem `role` na etapa, vale o papel dele, e o modelo e o effort saem da faixa dele para a `complexity` (0–3 `simples`, 4–6 `media`, 7–10 `complexa`), deslocados pelo perfil e pelo modo. `model`/`effort` na etapa só com um motivo, que vai no `title` ou no `rationale`.
+- `agentName`: obrigatório em toda etapa que não é `inline`; um agente do time (`<CLI> agents`) ou um dos `newAgents`. Sem `role` na etapa, vale o papel do agente. O modelo e o effort são os do papel, limitados pela faixa do agente para a `complexity` (0–3 `simples`, 4–6 `media`, 7–10 `complexa`), ambos deslocados pelo perfil e pelo modo.
+- `inlineReason`: obrigatório em etapa `mode: "inline"` (`ok` | `humano` | `sintese` | `direct`, ver "Regras de escolha do papel"). `model`/`effort` na etapa só com um motivo, que vai no `title` ou no `rationale`.
 - `newAgents`: até 10; `name` com letras, dígitos, espaço, ponto e hífen (até 40, nunca `agenX` nem `Você`); `scope` `repo` (vai para `<repo>/Agentes/`) ou `global` (vai para `Agentes/` na raiz); `role` é um dos papéis da tabela; `bands` em `modelo/effort`. Um nome que já existe no cérebro é recusado: use o agente que existe.

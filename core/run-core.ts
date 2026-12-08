@@ -1,7 +1,7 @@
 // The run's rules, shared by the mod, the CLI and the dashboard server.
 // Pure functions over plain data: no fs, no Node, no engine. Node 24 runs this
 // file as is (type stripping), so only erasable TypeScript goes here.
-import type { Applied, ApplyContext, Band, Command, Effort, FlowMode, Model, NewAgent, PlanInput, PlanStepInput, Profile, Run, RunStatus, Step, StepAgent, StepPatch, StepStatus, Tier } from '../types'
+import type { Applied, ApplyContext, Band, Command, Effort, FlowMode, Model, NewAgent, PlanInput, PlanStepInput, Profile, Run, RunStatus, Search, SearchFound, Step, StepAgent, StepPatch, StepStatus, Tier } from '../types'
 
 export const MODELS: readonly Model[] = ['haiku', 'sonnet', 'opus']
 export const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
@@ -37,6 +37,46 @@ export const ROLES: Record<string, RoleDefault> = {
   'checker-critical': { label: 'Revisor crítico', agentType: 'general-purpose', model: 'opus', effort: 'high', isStrong: true },
   fixer: { label: 'Fixer', agentType: 'general-purpose', model: 'sonnet', effort: 'medium' },
   writer: { label: 'Writer/docs', agentType: 'general-purpose', model: 'haiku', effort: 'low' },
+}
+
+/**
+ * Why the agenX does a step itself, on the session's model: the only reasons a plan may give.
+ * ok = an action that needs the person's ok (push, publish); humano = a step the person does;
+ * sintese = the short closing synthesis; direct = the whole task is one small step.
+ */
+export const INLINE_REASONS = ['ok', 'humano', 'sintese', 'direct'] as const
+export type InlineReason = (typeof INLINE_REASONS)[number]
+export const INLINE_REASON_PT: Record<InlineReason, string> = { ok: 'precisa do seu ok', humano: 'passo humano', sintese: 'síntese final', direct: 'tarefa direta' }
+
+/** Roles that may go above sonnet in economia (the profile's ceiling). */
+export const ECONOMIA_STRONG = ['planner', 'checker-critical']
+
+/** The search before the plan: its tag, its agent's name in the chat, and its defaults. */
+export const SEARCH_TAG = 'busca'
+export const SCOUT = 'Scout'
+export const SEARCH_DEFAULT: { model: Model; effort: Effort; agentType: string } = { model: 'haiku', effort: 'low', agentType: 'Explore' }
+
+/** Whether the search phase is on: a search and no plan yet. */
+export const isSearching = (run: Pick<Run, 'revision' | 'search' | 'status'> | null | undefined) => Boolean(run && run.revision === 0 && run.search && !isTerminal(run.status))
+
+/** Whether an Agent call may go out as the search, and with which model: the dashboard's choice holds. */
+export function searchGate(run: Run | null): { ok: true; search: Search } | { ok: false; reason: string } {
+  if (!run?.search) return { ok: false, reason: 'não há busca aberta: rode `search start` antes de lançar o Scout' }
+  if (run.revision > 0) return { ok: false, reason: 'a busca é só antes do plano; esta run já tem plano' }
+  if (run.search.status === 'cancelled') return { ok: false, reason: `o usuário trocou o modelo da busca para ${run.search.model}: rode \`search start\` e lance de novo com esse modelo` }
+  if (run.search.status !== 'running') return { ok: false, reason: `a busca está ${run.search.status}; rode \`search start\` para refazer` }
+  if (run.search.toolUseId) return { ok: false, reason: 'o Scout desta busca já foi lançado' }
+  return { ok: true, search: run.search }
+}
+
+const cleanFound = (raw: unknown): SearchFound | undefined => {
+  if (!raw || typeof raw !== 'object') return undefined
+  const f = raw as Record<string, unknown>
+  const text = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, max)
+  const areas = Array.isArray(f.areas) ? f.areas.slice(0, 12).map(a => ({ name: text((a as { name?: unknown })?.name, 60), files: Math.max(0, Math.min(99_999, Number((a as { files?: unknown })?.files) || 0)) })).filter(a => a.name) : undefined
+  const facts = Array.isArray(f.facts) ? f.facts.slice(0, 10).filter(x => Array.isArray(x)).map(x => [text((x as unknown[])[0], 40), text((x as unknown[])[1], 200)] as [string, string]).filter(([k, v]) => k && v) : undefined
+  const brain = text(f.brain, 300) || undefined
+  return { ...(areas?.length ? { areas } : {}), ...(facts?.length ? { facts } : {}), ...(brain ? { brain } : {}) }
 }
 
 /** The tag an Agent call's description starts with to belong to a step. */
@@ -337,11 +377,23 @@ export function nextAgentsOf(run: Run, name: string): string[] {
   return [...new Set(run.steps.filter(s => s.agent?.name === name).flatMap(s => nextOfStep(run, s)))]
 }
 
-/** A step's defaults: its brain agent's band moved by profile and mode, else its role's. */
+/**
+ * A step's defaults: its brain agent's band moved by profile and mode, capped by its role's (model
+ * and effort each at the lower of the two), so an agent with a strong band does not lift a light
+ * step; without an agent, the role's.
+ */
 export function stepDefaults(role: string, agent: StepAgent | undefined, profile: Profile, flowMode: FlowMode = 'padrao'): RoleDefault {
   const byRole = defaultsFor(role, profile, flowMode)
   if (!agent) return byRole
-  return { ...byRole, label: agent.name, agentType: agent.native ?? 'general-purpose', ...shiftTier(agent.base, profile, flowMode) }
+  const band = shiftTier(agent.base, profile, flowMode)
+  const lower = <T>(list: readonly T[], a: T, b: T): T => (list.indexOf(a) <= list.indexOf(b) ? a : b)
+  return { ...byRole, label: agent.name, agentType: agent.native ?? 'general-purpose', model: lower(MODELS, band.model, byRole.model), effort: lower(EFFORTS, band.effort, byRole.effort) }
+}
+
+/** The profile's ceiling for a step the plan sets: economia keeps it at sonnet, except the roles that need more. */
+export function capModel(model: Model, role: string, profile: Profile): Model {
+  if (profile !== 'economia' || ECONOMIA_STRONG.includes(role) || model !== 'opus') return model
+  return 'sonnet'
 }
 
 /** Puts every pending step a person did not pin back on its defaults for the run's profile and mode. */
@@ -393,12 +445,14 @@ function stepFrom(input: PlanStepInput, profile: Profile, flowMode: FlowMode, er
   const role = String(input.role ?? 'builder').trim() || 'builder'
   const agent = stepAgentFrom(input.agent, errors, at)
   const base = stepDefaults(role, agent, profile, flowMode)
-  const model = input.model ?? base.model
+  const model = capModel(input.model ?? base.model, role, profile)
   if (!MODELS.includes(model)) errors.push(`${at}: model "${model}" inválido (${MODELS.join('|')})`)
   const effort = input.effort ?? base.effort
   if (!EFFORTS.includes(effort)) errors.push(`${at}: effort "${effort}" inválido (${EFFORTS.join('|')})`)
   const mode = input.mode ?? 'agent'
   if (mode !== 'agent' && mode !== 'inline') errors.push(`${at}: mode "${mode}" inválido (agent|inline)`)
+  const inlineReason = input.inlineReason
+  if (inlineReason !== undefined && !(INLINE_REASONS as readonly string[]).includes(inlineReason)) errors.push(`${at}: inlineReason "${String(inlineReason)}" inválido (${INLINE_REASONS.join('|')})`)
   const wave = input.wave ?? 1
   if (!Number.isInteger(wave) || wave < 1) errors.push(`${at}: wave deve ser inteiro ≥ 1`)
   const dependsOn = Array.isArray(input.dependsOn) ? input.dependsOn.map(String) : []
@@ -414,7 +468,8 @@ function stepFrom(input: PlanStepInput, profile: Profile, flowMode: FlowMode, er
     dependsOn,
     status: 'pending',
     ...(agent ? { agent } : {}),
-    isPinned: input.model !== undefined && input.model !== base.model ? true : undefined,
+    ...(mode === 'inline' && inlineReason ? { inlineReason } : {}),
+    isPinned: input.model !== undefined && model !== base.model ? true : undefined,
   }
 }
 
@@ -506,9 +561,22 @@ export function validatePlan(input: PlanInput): { steps: Step[]; errors: string[
   if (list.length === 0) errors.push('o plano precisa de ao menos uma etapa')
   if (list.length > MAX_STEPS) errors.push(`no máximo ${MAX_STEPS} etapas`)
   const steps = list.slice(0, MAX_STEPS).map((s, i) => stepFrom(s, profile, flowMode, errors, `etapa ${i + 1}`))
+  inlineRules(steps, String(input.playbook ?? '').trim(), errors)
   checkGraph(steps, errors)
   const newAgents = newAgentsFrom(input.newAgents, errors)
   return { steps, errors, newAgents }
+}
+
+/**
+ * The agenX does a step itself only for a reason the plan names: everything else (worktree, tests,
+ * applying findings, code review, writing a PR body) goes to an agent on a cheaper model.
+ */
+function inlineRules(steps: Step[], playbook: string, errors: string[]) {
+  for (const s of steps) {
+    if (s.mode !== 'inline') continue
+    if (!s.inlineReason) errors.push(`etapa ${s.id}: etapa inline precisa de "inlineReason" (${INLINE_REASONS.join('|')}): ok = ação que precisa do ok do usuário (push, publicar), humano = passo do usuário, sintese = síntese final curta, direct = playbook direct. O resto vai para um agente do time`)
+    else if (s.inlineReason === 'direct' && playbook !== 'direct') errors.push(`etapa ${s.id}: inlineReason "direct" só no playbook direct`)
+  }
 }
 
 // ---------------------------------------------------------------- queries
@@ -829,7 +897,76 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
         notify: `[agenx] Mensagem do usuário no chat da run: "${text}". Leia o chat (\`chat log\`), responda lá com \`chat send --as ${CHAT_AGENX}\` e repasse aos agentes o que for deles. ${gateNote}`,
       }
     }
+    case 'search-start': {
+      if (run.revision > 0 && !isTerminal(run.status)) return fail('esta run já tem plano: a busca é só no começo de uma tarefa nova')
+      if (!MODELS.includes(cmd.model) || !EFFORTS.includes(cmd.effort)) return fail('modelo ou effort inválido')
+      const before = run.search
+      if (isTerminal(run.status)) {
+        // A new task after a finished journey: the run starts over, before any plan.
+        log(run, by, `nova jornada (a anterior terminou ${STATUS_PT[run.status]})`)
+        Object.assign(run, { steps: [], approval: null, summary: undefined, feedback: undefined, newAgents: undefined, agent: undefined, playbook: '', rationale: '', complexity: 0, revision: 0, status: 'awaiting_approval', createdAt: now })
+      }
+      const isRedo = Boolean(before && run.revision === 0 && !isTerminal(run.status) && before.startedAt >= run.createdAt)
+      // A model change already recorded the try it stopped; any other redo records the one it replaces.
+      const attempts = !isRedo || !before ? [] : before.status === 'cancelled' ? (before.attempts ?? []) : [...(before.attempts ?? []), { model: before.model, status: before.status, startedAt: before.startedAt, endedAt: before.endedAt ?? now, usage: before.usage }].slice(-5)
+      const task = String(cmd.task ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 300) || (isRedo ? before?.task : undefined)
+      if (task) run.goal = task
+      run.search = { status: 'running', model: cmd.model, effort: cmd.effort, ...(task ? { task } : {}), startedAt: now, log: [], ...(attempts.length ? { attempts } : {}) }
+      log(run, by, `busca ${isRedo ? 'refeita' : 'começou'} com o ${SCOUT} em ${cmd.model}/${cmd.effort}`)
+      return { ok: true }
+    }
+    case 'search-agent': {
+      if (!run.search || run.search.status !== 'running') return fail('não há busca rodando')
+      run.search.toolUseId = cmd.toolUseId
+      run.search.agentId = undefined
+      return { ok: true }
+    }
+    case 'search-end': {
+      const q = run.search
+      if (!q) return fail('não há busca nesta run')
+      if (q.status === 'cancelled') return fail(`a busca foi trocada para ${q.model}: rode \`search start\` e refaça`)
+      q.status = cmd.status === 'failed' ? 'failed' : 'done'
+      q.endedAt ??= now
+      q.activity = undefined
+      const note = String(cmd.note ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 400)
+      if (note) q.note = note
+      const found = cleanFound(cmd.found)
+      if (found) q.found = found
+      log(run, by, `busca ${q.status === 'done' ? 'pronta' : 'falhou'}${note ? `: ${note.slice(0, 120)}` : ''}`)
+      return { ok: true }
+    }
+    case 'search-model': {
+      const q = run.search
+      if (!q || run.revision > 0 || isTerminal(run.status)) return fail('não há busca antes do plano nesta sessão')
+      if (!MODELS.includes(cmd.model)) return fail(`modelo inválido: ${String(cmd.model)}`)
+      if (cmd.model === q.model && q.status === 'running') return { ok: true }
+      const wasRunning = q.status === 'running'
+      q.attempts = [...(q.attempts ?? []), { model: q.model, status: wasRunning ? 'cancelled' : q.status, startedAt: q.startedAt, endedAt: now, usage: q.usage }].slice(-5)
+      q.model = cmd.model
+      q.status = 'cancelled'
+      q.endedAt = now
+      q.activity = undefined
+      log(run, by, `busca trocada para ${cmd.model}`)
+      const relaunch = `rode \`search start --model ${cmd.model}\` e lance o ${SCOUT} de novo (description "agenx:${SEARCH_TAG} …", subagent_type ${SEARCH_DEFAULT.agentType}, model ${cmd.model}, effort ${q.effort}), com o mesmo pedido`
+      return {
+        ok: true,
+        notify: wasRunning
+          ? `[agenx] O usuário trocou o modelo da busca para ${cmd.model} no dashboard. O ${SCOUT} atual vai parar na próxima ação; quando ele voltar, ${relaunch}.`
+          : `[agenx] O usuário pediu no dashboard para refazer a busca com ${cmd.model} antes do plano. Se o plano ainda não foi gravado, ${relaunch}; depois monte o plano com o mapa novo.`,
+      }
+    }
     case 'agent-activity': {
+      if (run.search && run.search.agentId === cmd.agentId) {
+        const q = run.search
+        if (q.status !== 'running') return { ok: true }
+        const text = String(cmd.text ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 120)
+        if (!text) return { ok: true }
+        q.activity = { text, at: now }
+        const qlog = (q.log ??= [])
+        if (qlog.at(-1)?.text !== text) qlog.push({ text, at: now })
+        if (qlog.length > MAX_LOG) qlog.splice(0, qlog.length - MAX_LOG)
+        return { ok: true }
+      }
       const step = run.steps.find(s => s.agentId === cmd.agentId)
       if (!step || step.status !== 'running') return { ok: true }
       const text = String(cmd.text ?? '').replace(/[\u0000-\u001f]+/g, ' ').trim().slice(0, 120)
@@ -841,12 +978,28 @@ export function apply(run: Run, cmd: Command, now: number, ctx: ApplyContext = {
       return { ok: true }
     }
     case 'agent-bind': {
+      if (run.search && run.search.toolUseId === cmd.toolUseId) {
+        run.search.agentId = cmd.agentId
+        return { ok: true }
+      }
       const step = run.steps.find(s => s.toolUseId === cmd.toolUseId)
       if (!step) return { ok: true }
       step.agentId = cmd.agentId
       return { ok: true }
     }
     case 'agent-end': {
+      if (run.search && run.search.agentId === cmd.agentId) {
+        const q = run.search
+        q.usage = cmd.usage
+        q.activity = undefined
+        const report = typeof cmd.report === 'string' ? cmd.report.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]+/g, '').trim() : ''
+        if (report) q.report = report.slice(0, MAX_REPORT)
+        q.endedAt = now
+        // The agenX still sums it up (`search done`); a failed scout shows at once.
+        if (q.status === 'running' && !cmd.isOk) q.status = 'failed'
+        log(run, by, `${SCOUT} terminou a busca${cmd.isOk ? '' : ' com erro'}`)
+        return { ok: true }
+      }
       const step = run.steps.find(s => s.agentId === cmd.agentId)
       if (!step) return { ok: true }
       step.usage = cmd.usage
@@ -956,7 +1109,19 @@ const tokens = (u?: { input: number; output: number; cacheRead: number; cacheWri
   u ? `${Math.round((u.input + u.output + u.cacheRead + u.cacheWrite) / 1000)}k tok` : ''
 
 /** The run as the CLI prints it for the model; `agent` is what the repo's agent file says, if it exists. */
+/** The search phase in the CLI's words. */
+export function searchSummary(q: Search): string {
+  const STATUS: Record<string, string> = { running: 'buscando', done: 'pronta', failed: 'falhou', cancelled: 'trocada pelo usuário (refazer)' }
+  const secs = q.endedAt ? Math.max(1, Math.round((q.endedAt - q.startedAt) / 1000)) : null
+  return [
+    `Busca: ${STATUS[q.status] ?? q.status} · ${SCOUT} ${SEARCH_DEFAULT.agentType} ${q.model}/${q.effort} · ${(q.log ?? []).length} ações${secs ? ` · ${secs} s` : ''}${q.usage ? ` · ${tokens(q.usage)}` : ''}`,
+    q.status === 'cancelled' ? `O usuário trocou o modelo para ${q.model}: rode \`search start --model ${q.model}\` e lance o ${SCOUT} de novo.` : '',
+    q.note ? `Nota: ${q.note}` : '',
+  ].filter(Boolean).join('\n')
+}
+
 export function summarize(run: Run, agent?: { name?: string } | null): string {
+  if (run.revision === 0 && run.search && !isTerminal(run.status)) return `Antes do plano: ${run.goal || 'tarefa nova'}\n${searchSummary(run.search)}`
   if (run.revision === 0) return 'Nenhum plano ainda nesta sessão.'
   const { done, total } = progress(run)
   const head = [
@@ -969,7 +1134,7 @@ export function summarize(run: Run, agent?: { name?: string } | null): string {
   if (run.feedback) head.push(`Mudanças pedidas: ${run.feedback}`)
   const rows = sortSteps(run.steps).map(
     s =>
-      `  [${s.status}] onda ${s.wave} · ${s.id} · ${s.title} · ${s.agent ? `agente ${s.agent.name} (${s.role})` : s.role} · ${s.mode === 'inline' ? 'inline (agenX)' : `${s.agentType} ${s.model}/${s.effort}`}${s.dependsOn.length ? ` · após ${s.dependsOn.join(',')}` : ''}${s.usage ? ` · ${tokens(s.usage)}` : ''}${s.note ? ` · ${s.note}` : ''}`,
+      `  [${s.status}] onda ${s.wave} · ${s.id} · ${s.title} · ${s.agent ? `agente ${s.agent.name} (${s.role})` : s.role} · ${s.mode === 'inline' ? `inline (agenX${s.inlineReason ? `: ${INLINE_REASON_PT[s.inlineReason as InlineReason] ?? s.inlineReason}` : ''})` : `${s.agentType} ${s.model}/${s.effort}`}${s.dependsOn.length ? ` · após ${s.dependsOn.join(',')}` : ''}${s.usage ? ` · ${tokens(s.usage)}` : ''}${s.note ? ` · ${s.note}` : ''}`,
   )
   const last = run.events.slice(-5).map(e => `  · ${e.by}: ${e.text}`)
   return [...head, 'Etapas:', ...rows, 'Últimos eventos:', ...last].join('\n')

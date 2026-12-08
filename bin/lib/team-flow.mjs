@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { BANDS, BAND_PT, bandOf, flowModeOf, parseTier, shiftTier, tierText, unshiftTier } from '../../core/run-core.ts'
+import { BANDS, BAND_PT, bandOf, flowModeOf, parseTier, shiftTier, stepDefaults, tierText, unshiftTier } from '../../core/run-core.ts'
 import { findAgent, listBrainAgents, sessionStartedAt, stepAgentFor, syncNative } from './agents.mjs'
 import { today } from './brain.mjs'
 import { HOME, readJson } from './store.mjs'
@@ -78,10 +78,13 @@ export function saveAgentDefault(run, stepId) {
     wrote = true
   }
   const exact = lands.model === step.model && lands.effort === step.effort
+  // The role caps the band: above it, other steps stay at the role's tier and this one keeps its pin.
+  const capped = stepDefaults(step.role, { ...step.agent, base }, run.profile, mode)
+  const isCapped = capped.model !== step.model || capped.effort !== step.effort
   return {
     ok: true,
     command: { type: 'agent-base', name: step.agent.name, band, base },
-    text: `${step.agent.name}: ${tierText(base)} é o padrão na faixa ${BAND_PT[band]}${wrote ? '' : ' (vai para o cérebro com a aprovação)'}${exact ? '' : `; com este perfil e modo, a etapa fica em ${tierText(lands)}`}`,
+    text: `${step.agent.name}: ${tierText(base)} é o padrão na faixa ${BAND_PT[band]}${wrote ? '' : ' (vai para o cérebro com a aprovação)'}${isCapped ? `; o papel ${step.role} limita as etapas a ${tierText(capped)}, então esta fica fixada em ${tierText(step)}` : exact ? '' : `; com este perfil e modo, a etapa fica em ${tierText(lands)}`}`,
   }
 }
 

@@ -32,7 +32,7 @@ Depois, reinicie o Claude Code. O contexto da sua empresa (owner padrão, pasta 
 Dois eixos que valem para todos os agentes do fluxo:
 
 - **Modo** (`rápido` · `padrão` · `pensativo`) escolhe o effort e o tamanho do fluxo. Rápido desce um nível de effort (no máximo `medium`) e monta um fluxo enxuto: até 3 etapas, sem planejador, uma checagem só, e no code review a auditoria e os testes juntos, sem a onda de validações. Pensativo sobe um nível (até `xhigh`), mapeia e planeja antes de construir e verifica à parte. Padrão é o fluxo de sempre.
-- **Perfil** (`economia` · `equilibrado` · `qualidade`) escolhe o tamanho do modelo. Economia desce um tier (o planejador fica no mínimo em sonnet) e qualidade sobe um.
+- **Perfil** (`economia` · `equilibrado` · `qualidade`) escolhe o tamanho do modelo. Economia desce um tier (o planejador fica no mínimo em sonnet) e qualidade sobe um. Em economia, nenhuma etapa do plano passa de sonnet, nem fixada à mão, exceto o planejador e o revisor crítico; acima disso, só editando no dashboard ou pedindo.
 
 Os dois se combinam: `rápido qualidade` põe modelos maiores com effort baixo (builder em opus/low), e `pensativo equilibrado` mantém os modelos da base com effort alto (builder em sonnet/high). `node bin/agenx.mjs roles --profile <p>` mostra a tabela.
 
@@ -40,17 +40,28 @@ O que você não disser vem do `config.json`: `profile` (padrão `equilibrado`) 
 
 No dashboard dá para trocar modelo, effort, papel, onda e dependências de cada etapa, além de adicionar, remover e reordenar etapas e trocar o modo e o perfil. Também é por lá que se aprova, se pedem mudanças, se pausa e se cancela. Qualquer edição cria uma nova revisão do plano, e o agenX só lança etapas de uma revisão aprovada.
 
+## Economia: busca e delegação
+
+O agenX roda no modelo da sua sessão, o mais caro do fluxo. Por isso ele decide e coordena, e quase todo o trabalho vai para subagentes em modelos menores:
+
+- **Busca antes do plano.** No começo de uma tarefa nova, quem mapeia o repositório é o **Scout**, um subagente Explore num modelo barato (haiku por padrão; escolha na engrenagem, em "Modelo da busca"). O agenX monta o plano a partir do mapa dele. A aba Fluxo mostra a fase de busca com visual próprio (Busca → Plano → Sua aprovação): o que o Scout está lendo, contadores, o feed das ações e, no fim, o mapa do repositório. Dá para trocar o modelo na hora: a busca atual para na próxima ação e o agenX refaz com o modelo novo. Quando o plano sai, a tela troca sozinha para o fluxo normal. A busca é pulada em `revisar` (a etapa de contexto faz isso), ao continuar uma run e quando o cérebro já responde ou a tarefa é trivial.
+- **Inline só com motivo.** Uma etapa que o próprio agenX faz precisa de um `inlineReason`: `ok` (ação que precisa do seu ok, como push ou publicar), `humano` (passo seu), `sintese` (síntese final) ou `direct` (tarefa pequena inteira). A CLI recusa o resto, que vai para agentes.
+- **Agentes de execução.** O plugin traz três agentes globais (`skills/agenx/references/agents/execucao.json`), todos até sonnet: **Integrador** (commits, corpo da PR, comentário de revisão e CI; nunca publica), **Testador** (roda as baterias de verificação) e **Dev** (muda o código). Quando um plano usa um deles e o cérebro ainda não o tem, a CLI o propõe sozinha e ele vai para o cérebro com a aprovação. No git, o Integrador prepara e o agenX só publica, depois do seu ok.
+- **O papel decide o custo.** O modelo e o effort de uma etapa são os do papel dela (pelo perfil e pelo modo), limitados pela faixa do agente: cada um fica no menor dos dois. Um agente forte não encarece uma etapa leve: na revisão de PR, só a auditoria roda em opus.
+
+![Busca antes do plano: o Scout mapeando o repositório](docs/busca.png)
+
 ## Dashboard de sessões
 
 O mod inicia em toda sessão interativa do Claude Code (não em `claude -p`): registra a sessão, abre o painel lateral com o agenX parado em "sem fluxo" e mantém o dashboard de pé. O fluxo só é montado quando você digita `/agenx <tarefa>` ou inicia uma tarefa pelo dashboard; a aprovação do plano continua obrigatória.
 
-**Navegação.** Uma barra de ícones na esquerda leva às abas (Sessões, Finalizadas e Cérebro), com a contagem em selo; passar o mouse num ícone mostra o nome da aba e as sessões dela, cada uma um link. A engrenagem no rodapé (com um ponto verde quando o dashboard está ao vivo) abre as configurações: tema, conexão, perfil padrão e modo padrão (gravados no `config.json`, valem a partir da próxima tarefa). O conteúdo ocupa a tela toda, e a coluna **Em execução** fica na direita em todas as telas, recolhível.
+**Navegação.** Uma barra de ícones na esquerda leva às abas (Sessões, Finalizadas e Cérebro), com a contagem em selo; passar o mouse num ícone mostra o nome da aba e as sessões dela, cada uma um link. A engrenagem no rodapé (com um ponto verde quando o dashboard está ao vivo) abre as configurações: tema, conexão, perfil padrão, modo padrão e o modelo da busca (gravados no `config.json`, valem a partir da próxima tarefa). O conteúdo ocupa a tela toda, e a coluna **Em execução** fica na direita em todas as telas, recolhível.
 
 ![Sessões: a barra de ícones, o cartão de uma aba e os fluxos em execução](docs/sessoes.png)
 
 - **Sessões**: todas as sessões abertas, agrupadas por repositório e lado a lado (nome da sessão, pasta, branch, onde o fluxo está ou "defina uma tarefa"). O card leva à tela de fluxo, onde dá para iniciar uma tarefa: ela roda como `/agenx <tarefa>` no terminal daquela sessão.
 - **Finalizadas**: sessões encerradas em que o agenX trabalhou. "Continuar com nova tarefa" abre um terminal na pasta da sessão com `claude --resume <id>`; a tarefa começa quando a sessão volta e abre uma nova jornada. Uma sessão retomada pelo terminal (`claude --resume`, ou `/resume` e `/clear` dentro de um Claude já aberto) volta a aparecer como aberta. Se ela tinha um fluxo sem terminar, o agenX o retoma.
-- **Em execução** (coluna da direita, recolhível): sessões abertas com fluxo não terminado (aguardando aprovação, aprovado, executando ou pausado).
+- **Em execução** (coluna da direita, recolhível): sessões abertas com fluxo não terminado (buscando, montando o plano, aguardando aprovação, aprovado, executando ou pausado).
 
 O nome da sessão vem do transcript (`/rename`, ou o título automático). Uma sessão com fluxo em andamento não recebe tarefa nova.
 
@@ -78,7 +89,7 @@ A memória de longo prazo do agenX: um cofre de notas markdown em `~/.claude/age
 
 ## Agentes e equipe
 
-**Agentes** são notas do cérebro: `cerebro/<repo>/Agentes/<Nome>.md` (só daquele repositório) e `cerebro/Agentes/<Nome>.md` (todos). Cada uma tem o papel que o agente substitui e as faixas de modelo/effort por complexidade (`simples` 0–3, `media` 4–6, `complexa` 7–10); o perfil e o modo deslocam a faixa um nível. O agenX propõe agentes novos no plano (`newAgents`) e eles só vão para o cérebro depois da aprovação. De cada nota sai um agente nativo em `~/.claude/agents/agenx-<repo>-<nome>.md`, que vale a partir da sessão seguinte (o Claude Code só carrega agentes ao iniciar a sessão); até lá a etapa roda como `general-purpose` lendo a nota. O revisor de PRs de cada repo é o `Revisor QA`. `node bin/agenx.mjs agents` lista o time.
+**Agentes** são notas do cérebro: `cerebro/<repo>/Agentes/<Nome>.md` (só daquele repositório) e `cerebro/Agentes/<Nome>.md` (todos). Cada uma tem o papel padrão do agente e as faixas de modelo/effort por complexidade (`simples` 0–3, `media` 4–6, `complexa` 7–10); o perfil e o modo deslocam a faixa um nível, e a faixa é o teto da etapa (o papel da etapa decide abaixo dele). O agenX propõe agentes novos no plano (`newAgents`) e eles só vão para o cérebro depois da aprovação. De cada nota sai um agente nativo em `~/.claude/agents/agenx-<repo>-<nome>.md`, que vale a partir da sessão seguinte (o Claude Code só carrega agentes ao iniciar a sessão); até lá a etapa roda como `general-purpose` lendo a nota. O revisor de PRs de cada repo é o `Revisor QA`. `node bin/agenx.mjs agents` lista o time.
 
 **Equipe** é a aba padrão de cada sessão no dashboard (o Fluxo fica ao lado, em `#/sessao/<id>/fluxo`), no estilo de um app de mensagens:
 
@@ -96,15 +107,15 @@ A memória de longo prazo do agenX: um cofre de notas markdown em `~/.claude/age
 ## Como funciona
 
 - **Skill** (`skills/agenx/`): o roteiro do orquestrador, com os playbooks e os sinais de complexidade em `references/routing.md`. Ela é user-invoked e não ocupa contexto nas outras sessões.
-- **Mod** (`hooks/register.tsx`): em toda sessão interativa registra a presença, abre o painel e pega as tarefas que o dashboard deixa para ela. O fluxo fica inerte até `/agenx` ser chamado (no terminal ou pelo dashboard). Depois disso aplica os comandos vindos do dashboard e avisa a sessão. Num `Agent` com `description: "agenx:<etapa> …"`, ele aplica o modelo, o effort e o agente do plano, e nega a chamada se o plano não estiver aprovado, se a run estiver pausada ou se faltar alguma dependência.
+- **Mod** (`hooks/register.tsx`): em toda sessão interativa registra a presença, abre o painel e pega as tarefas que o dashboard deixa para ela. O fluxo fica inerte até `/agenx` ser chamado (no terminal ou pelo dashboard). Depois disso aplica os comandos vindos do dashboard e avisa a sessão. Num `Agent` com `description: "agenx:<etapa> …"`, ele aplica o modelo, o effort e o agente do plano, e nega a chamada se o plano não estiver aprovado, se a run estiver pausada ou se faltar alguma dependência. A busca (`agenx:busca …`) passa sem aprovação, no modelo escolhido para ela, e as ações do Scout vão para a tela da busca e para a DM dele.
 - **CLI** (`bin/agenx.mjs`, Node 24, sem dependências): é o que a skill chama. `node bin/agenx.mjs help` lista os comandos.
 - **Dashboard** (`dashboard/server.mjs` + `bin/lib/sessions.mjs`): escuta só em `127.0.0.1`/`::1`, confere Host e Origin, e só se desliga depois de 30 min sem uso e sem nenhuma sessão aberta. Para abrir uma sessão encerrada, a pasta e o id chegam ao terminal pelo ambiente, nunca por uma linha de comando montada.
 
 ## Estado
 
-`~/.claude/agenx/` guarda `config.json` (perfil padrão, modo padrão `mode` = `auto` ou um modo fixo, porta, `defaultOwner` = owner padrão do GitHub e `reposDir` = pasta dos clones, usados na revisão), `review-comment.md` (opcional: o seu padrão de comentário de revisão; substitui o genérico do plugin), `cerebro/` (o cérebro: notas por repositório e gerais, incluindo os agentes de cada repo em `cerebro/<repo>/Agentes/` e os de todos em `cerebro/Agentes/`; os antigos `agents/*.md` foram movidos para lá e ficaram como `.migrado`), `clones/` e `worktrees/` (clones e worktrees temporários das PRs em revisão; o worktree é removido no fim), `sessions/<id>.json` (presença de cada sessão: pasta, branch, batimento; `endedAt` quando fecha) e `sessions/<id>.task.json` (a tarefa que o dashboard deixou para a sessão) e `runs/<sessão>/`, que contém:
+`~/.claude/agenx/` guarda `config.json` (perfil padrão, modo padrão `mode` = `auto` ou um modo fixo, `searchModel` = modelo da busca, porta, `defaultOwner` = owner padrão do GitHub e `reposDir` = pasta dos clones, usados na revisão), `review-comment.md` (opcional: o seu padrão de comentário de revisão; substitui o genérico do plugin), `cerebro/` (o cérebro: notas por repositório e gerais, incluindo os agentes de cada repo em `cerebro/<repo>/Agentes/` e os de todos em `cerebro/Agentes/`; os antigos `agents/*.md` foram movidos para lá e ficaram como `.migrado`), `clones/` e `worktrees/` (clones e worktrees temporários das PRs em revisão; o worktree é removido no fim), `sessions/<id>.json` (presença de cada sessão: pasta, branch, batimento; `endedAt` quando fecha) e `sessions/<id>.task.json` (a tarefa que o dashboard deixou para a sessão) e `runs/<sessão>/`, que contém:
 
-- `run.json`: só o mod escreve aqui;
+- `run.json`: só o mod escreve aqui (inclui a busca antes do plano, em `search`);
 - `inbox.jsonl`: comandos da CLI e do dashboard;
 - `chat.jsonl`: o canal, as DMs (`thread`), as perguntas (`ask`) e as respostas (`answer`), uma mensagem por linha;
 - `chat-read/<nome>.json`: até onde cada participante leu;

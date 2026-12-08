@@ -84,7 +84,7 @@ test('a complexity score picks a band, and the profile and the mode move it one 
   const agent = { name: 'Dev', file: 'C:/b/Dev.md', base }
   const d = stepDefaults('builder', agent, 'equilibrado', 'padrao')
   assert.equal(d.agentType, 'general-purpose')
-  assert.deepEqual([d.model, d.effort], ['sonnet', 'high'])
+  assert.deepEqual([d.model, d.effort], ['sonnet', 'medium'], 'the builder role caps the band')
   assert.equal(stepDefaults('builder', { ...agent, native: 'agenx-loja-dev' }, 'equilibrado').agentType, 'agenx-loja-dev')
 })
 
@@ -93,11 +93,11 @@ test('a plan step that runs as an agent takes its band, and a profile change mov
   const plan = { goal: 'x', playbook: 'direct', complexity: 5, steps: [{ id: 'build', title: 'Fazer', role: 'builder', agent }] }
   const r = newRun('s', 1)
   assert.equal(apply(r, { type: 'plan', plan }, 2).ok, true)
-  assert.deepEqual([r.steps[0].model, r.steps[0].effort, r.steps[0].isPinned], ['sonnet', 'high', undefined])
+  assert.deepEqual([r.steps[0].model, r.steps[0].effort, r.steps[0].isPinned], ['sonnet', 'medium', undefined])
   assert.equal(apply(r, { type: 'set-profile', profile: 'qualidade' }, 3).ok, true)
   assert.equal(r.steps[0].model, 'opus', 'qualidade moves the agent one tier up')
   assert.equal(apply(r, { type: 'set-flow-mode', flowMode: 'rapido' }, 4).ok, true)
-  assert.equal(r.steps[0].effort, 'medium', 'rápido moves the effort one level down, at most medium')
+  assert.equal(r.steps[0].effort, 'low', 'rápido moves the effort one level down (the role, lower than the band, decides)')
   const bad = validatePlan({ ...plan, steps: [{ id: 'a', title: 'A', agent: { name: '../x', file: 'x.txt', base: { model: 'gpt', effort: 'high' } } }] })
   assert.equal(bad.errors.length, 3)
 })
@@ -148,7 +148,7 @@ test('a plan names a brain agent: its band for the complexity, general-purpose u
   const plan = JSON.stringify({ goal: 'Fazer', playbook: 'direct', complexity: 8, steps: [{ id: 'build', title: 'Fazer', agentName: 'dev', wave: 1 }] })
   run('s-old', ['plan', '--repo', 'acme/loja'], plan)
   const step = JSON.parse(run('s-old', ['status', '--json'])).steps[0]
-  assert.deepEqual([step.agent.name, step.model, step.effort, step.role, step.agentType], ['Dev', 'opus', 'high', 'builder', 'general-purpose'])
+  assert.deepEqual([step.agent.name, step.model, step.effort, step.role, step.agentType], ['Dev', 'sonnet', 'medium', 'builder', 'general-purpose'], 'the complexa band opus/high, capped by the builder role')
   const status = run('s-old', ['status'])
   assert.match(status, /agente Dev \(builder\)/)
   assert.match(status, /TEAM_BLOCK Dev .*<agente-agenx nome="Dev" arquivo="[^"]*cerebro\/loja\/Agentes\/Dev\.md">/)
@@ -355,4 +355,16 @@ test('a question past its deadline takes no answer: the agent went on with the d
   assert.match(chat.answerAsk(sid, { ref: ask.id, key: 'A', by: 'Você' }, t0 + 31_000).error, /o prazo acabou: QA seguiu com a opção C/)
   assert.equal(chat.askChat(sid, { from: 'QA', question: 'x', options, seconds: 9999 }, t0).message.ask.deadline, t0 + 540_000, 'never past 9 minutes')
   assert.match(chat.chatText([ask]), /PERGUNTA .{8} — Rodo de novo\?  A\) sim  B\) não  C\) talvez  \(padrão C/)
+})
+
+test('the role caps the agent: model and effort each at the lower of band and role', () => {
+  const strong = { name: 'Revisor QA', file: '/b/Revisor QA.md', base: { model: 'opus', effort: 'high' } }
+  const tier = (role, profile = 'equilibrado', mode = 'padrao') => { const d = stepDefaults(role, strong, profile, mode); return `${d.model}/${d.effort}` }
+  assert.equal(tier('researcher'), 'sonnet/medium')
+  assert.equal(tier('checker'), 'sonnet/high')
+  assert.equal(tier('checker-critical'), 'opus/high')
+  assert.equal(tier('checker-critical', 'economia'), 'sonnet/high')
+  const light = { name: 'Testador', file: '/b/Testador.md', base: { model: 'haiku', effort: 'medium' } }
+  const d = stepDefaults('checker', light, 'equilibrado')
+  assert.equal(`${d.model}/${d.effort}`, 'haiku/medium', 'a light band stays light')
 })

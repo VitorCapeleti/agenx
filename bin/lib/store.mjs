@@ -44,12 +44,12 @@ export function readConfig() {
   return { ...DEFAULT_CONFIG, ...readJson(join(HOME, 'config.json'), {}) }
 }
 
-export function ensureConfig(profile, mode) {
+export function ensureConfig(profile, mode, extra = {}) {
   const file = join(HOME, 'config.json')
   const isNew = !existsSync(file)
   mkdirSync(HOME, { recursive: true })
-  const config = { ...DEFAULT_CONFIG, ...readJson(file, {}), ...(profile ? { profile } : {}), ...(mode ? { mode } : {}) }
-  if (isNew || profile || mode) writeJsonAtomic(file, config)
+  const config = { ...DEFAULT_CONFIG, ...readJson(file, {}), ...(profile ? { profile } : {}), ...(mode ? { mode } : {}), ...extra }
+  if (isNew || profile || mode || Object.keys(extra).length) writeJsonAtomic(file, config)
   return { config, isNew }
 }
 

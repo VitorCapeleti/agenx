@@ -29,7 +29,7 @@ const QUOTES = (() => {
 })()
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2' }
 /** What the dashboard may send; the rest (step, agent-*, plan, finish) is the session's. */
-const ALLOWED = new Set(['approve', 'reject', 'pause', 'resume', 'cancel', 'set-profile', 'set-flow-mode', 'edit-step', 'add-step', 'remove-step', 'move-step'])
+const ALLOWED = new Set(['approve', 'reject', 'pause', 'resume', 'cancel', 'set-profile', 'set-flow-mode', 'edit-step', 'add-step', 'remove-step', 'move-step', 'search-model'])
 const SESSION = /^[\w-]{1,80}$/
 const SESSIONS_EVERY_MS = 1500
 
@@ -163,7 +163,7 @@ function snapshot(sid) {
     run: run && { ...run, agenxLog: mirror.acts.slice(-300), agenxBusy: mirror.isBusy },
     isAlive: modAlive(sid),
     agent: agent && { name: agent.name, repo: agent.repo },
-    chat: run && run.revision > 0 ? [...readChat(sid), ...mirror.messages].sort((a, b) => a.at - b.at).slice(-CHAT_SHOWN) : [],
+    chat: run && (run.revision > 0 || run.search) ? [...readChat(sid), ...mirror.messages].sort((a, b) => a.at - b.at).slice(-CHAT_SHOWN) : [],
     participants: run ? participants(run) : [],
   }
 }
@@ -198,7 +198,7 @@ async function postChatMessage(req, res, sid) {
     return json(res, 400, { error: 'JSON inválido' })
   }
   const run = readRun(sid)
-  if (!run || run.revision === 0) return json(res, 404, { error: 'run não encontrada' })
+  if (!run || (run.revision === 0 && !run.search)) return json(res, 404, { error: 'run não encontrada' })
   if (input?.answer) {
     const r = answerAsk(sid, { ref: input.answer.id, key: input.answer.key, by: CHAT_PERSON })
     if (r.error) return json(res, 400, r)
@@ -284,7 +284,7 @@ async function brainApi(req, res, url, path) {
 
 /** The defaults the gear in the icon bar shows and changes: the profile and the mode of the next tasks. */
 async function configApi(req, res) {
-  const view = c => ({ profile: c.profile, mode: c.mode === 'auto' || FLOW_MODES.includes(c.mode) ? c.mode : 'auto' })
+  const view = c => ({ profile: c.profile, mode: c.mode === 'auto' || FLOW_MODES.includes(c.mode) ? c.mode : 'auto', searchModel: ['haiku', 'sonnet', 'opus'].includes(c.searchModel) ? c.searchModel : 'haiku' })
   if (req.method === 'GET') return json(res, 200, view(readConfig()))
   if (req.method !== 'POST') return json(res, 405, { error: 'método não permitido' })
   if (!isTrusted(req)) return json(res, 403, { error: 'origem não permitida' })
@@ -292,7 +292,8 @@ async function configApi(req, res) {
   if (!input || typeof input !== 'object') return json(res, 400, { error: 'JSON inválido' })
   if (input.profile != null && !PROFILES.includes(input.profile)) return json(res, 400, { error: 'perfil inválido' })
   if (input.mode != null && input.mode !== 'auto' && !FLOW_MODES.includes(input.mode)) return json(res, 400, { error: 'modo inválido' })
-  const { config } = ensureConfig(input.profile ?? undefined, input.mode ?? undefined)
+  if (input.searchModel != null && !['haiku', 'sonnet', 'opus'].includes(input.searchModel)) return json(res, 400, { error: 'modelo da busca inválido' })
+  const { config } = ensureConfig(input.profile ?? undefined, input.mode ?? undefined, input.searchModel ? { searchModel: input.searchModel } : {})
   return json(res, 200, { ok: true, config: view(config) })
 }
 

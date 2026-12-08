@@ -326,3 +326,39 @@ test('a run without a repo agent leaves the prompt alone', async ($, on) => {
   await $.tool.call({ tool: 'Agent', description: 'agenx:build Fazer', prompt: 'Faça.' })
   expect(prompts).toEqual(['Faça.'])
 })
+
+const SEARCHING = (extra = {}) => run({ status: 'awaiting_approval', revision: 0, approval: null, steps: [], search: { status: 'running', model: 'sonnet', effort: 'low', startedAt: 1, log: [], ...extra } })
+
+test('the search goes out before any plan, on the dashboard’s model, and its actions feed the Scout', async ($, on) => {
+  const { agents, files, clock } = world(on, { [RUN]: JSON.stringify(SEARCHING()) })
+  await activate($)
+  const r = await $.tool.call({ tool: 'Agent', description: 'agenx:busca Mapear o repositório', prompt: 'mapeie', model: 'haiku', effort: 'low', subagent_type: 'Explore', tool_use_id: 'tu-s' })
+  expect(denial(r)).toBe('')
+  expect(agents).toEqual([{ model: 'sonnet', effort: 'low', subagent_type: 'Explore' }])
+  await clock.advance(0)
+  const saved = () => JSON.parse(files[RUN]!).search
+  expect(saved().toolUseId).toBe('tu-s')
+  const again = await $.tool.call({ tool: 'Agent', description: 'agenx:busca De novo', prompt: 'x' })
+  expect(denial(again)).toMatch(/já foi lançado/)
+})
+
+test('a model change on the dashboard stops the scout at its next action', async ($, on) => {
+  const inbox = `${HOME}/.claude/agenx/runs/${SID}/inbox.jsonl`
+  const { files, clock, told } = world(on, { [RUN]: JSON.stringify(SEARCHING({ model: 'haiku', agentId: 'ag-s', toolUseId: 'tu-s' })) })
+  let size = 0
+  on('fs.stat', () => ({ value: { kind: 'file', size, mtimeMs: size, isLink: false } }))
+  await activate($)
+  await $.tool.call({ tool: 'Read', file_path: 'C:/r/loja/src/a.ts', agentId: 'ag-s' })
+  await clock.advance(0)
+  expect(JSON.parse(files[RUN]!).search.log.map((l: { text: string }) => l.text)).toEqual(['lendo src/a.ts'])
+  const line = JSON.stringify({ id: 'c1', by: 'dashboard', type: 'search-model', model: 'sonnet' })
+  files[inbox] = `${line}
+`
+  size = line.length + 1
+  await clock.advance(1100)
+  expect(told.join(' ')).toMatch(/trocou o modelo da busca para sonnet/)
+  const r = await $.tool.call({ tool: 'Read', file_path: 'C:/r/loja/src/b.ts', agentId: 'ag-s' })
+  expect(denial(r)).toMatch(/trocou o modelo da busca para sonnet/)
+  const relaunch = await $.tool.call({ tool: 'Agent', description: 'agenx:busca Mapear', prompt: 'x' })
+  expect(denial(relaunch)).toMatch(/search start/)
+})

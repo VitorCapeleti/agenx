@@ -86,6 +86,11 @@ export function sessionTitle(sid) {
 
 /** Where a run stands, in a card's words. */
 export function runSummary(run) {
+  if (run && run.revision === 0 && run.search && !['done', 'failed', 'cancelled'].includes(run.status)) {
+    // Before the plan: the search is the flow so far.
+    const q = run.search
+    return { goal: run.goal, status: q.status === 'done' ? 'planning' : 'searching', playbook: '', revision: 0, isApproved: false, done: q.status === 'done' ? 1 : 0, total: 1, running: q.status === 'running' ? 1 : 0, step: null, wave: 0, waves: 0, updatedAt: run.updatedAt, search: { status: q.status, model: q.model, effort: q.effort, activity: q.activity?.text ?? null, startedAt: q.startedAt, endedAt: q.endedAt ?? null } }
+  }
   if (!run || run.revision === 0) return null
   const { done, total } = progress(run)
   const step = run.steps.find(s => s.status === 'running') ?? run.steps.find(s => s.status === 'failed') ?? run.steps.find(s => s.status === 'pending')

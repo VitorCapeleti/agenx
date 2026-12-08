@@ -39,6 +39,8 @@ export type Step = {
   /** The brain agent this step runs as; without it, the role decides model and effort. */
   agent?: StepAgent
   note?: string
+  /** Why the agenX does an inline step itself: ok | humano | sintese | direct. */
+  inlineReason?: string
   /** True once a person changed model or effort by hand: a profile or mode change leaves it alone. */
   isPinned?: boolean
   agentId?: string
@@ -55,6 +57,34 @@ export type Step = {
 }
 
 export type RunEvent = { at: number; by: string; text: string }
+
+export type SearchStatus = 'running' | 'done' | 'failed' | 'cancelled'
+
+/** What the search found, as the agenX sums it up for the dashboard's map. */
+export type SearchFound = { areas?: { name: string; files: number }[]; facts?: [string, string][]; brain?: string }
+
+/**
+ * The search before the plan: a scout (Explore, a cheap model) maps the repo so the agenX plans from
+ * its report instead of reading the repo on the session's model. Its actions feed the Scout's DM.
+ */
+export type Search = {
+  status: SearchStatus
+  model: Model
+  effort: Effort
+  task?: string
+  startedAt: number
+  endedAt?: number
+  toolUseId?: string
+  agentId?: string
+  activity?: { text: string; at: number }
+  log?: { text: string; at: number }[]
+  usage?: Usage
+  note?: string
+  report?: string
+  found?: SearchFound
+  /** Earlier tries in this phase (a model change redoes it). */
+  attempts?: { model: Model; status: SearchStatus; startedAt: number; endedAt?: number; usage?: Usage }[]
+}
 
 export type Approval = { by: string; at: number; revision: number }
 
@@ -83,6 +113,8 @@ export type Run = {
   agent?: string | null
   /** Agents the plan proposes; their notes are written in the brain only once the plan is approved. */
   newAgents?: NewAgent[]
+  /** The search before the plan, when the agenX ran one. */
+  search?: Search
   steps: Step[]
   events: RunEvent[]
   /** Lines of inbox.jsonl applied so far. */
@@ -103,6 +135,8 @@ export type PlanStepInput = {
   effort?: Effort
   wave?: number
   dependsOn?: string[]
+  /** Required on an inline step in a plan: ok | humano | sintese | direct. */
+  inlineReason?: string
   /** Filled by the CLI from the brain agent the step names (`agentName` in the plan file). */
   agent?: StepAgent
 }
@@ -187,6 +221,14 @@ export type Command = { id?: string; at?: number; by?: string } & (
   | { type: 'agent-bind'; toolUseId: string; agentId: string }
   | { type: 'agent-end'; agentId: string; isOk: boolean; usage?: Usage; report?: string }
   | { type: 'finish'; status?: 'done' | 'failed'; summary?: string }
+  /** The search before the plan starts (or starts again): a new journey's first step. */
+  | { type: 'search-start'; task?: string; model: Model; effort: Effort }
+  /** The scout's Agent call went out (the mod raises it). */
+  | { type: 'search-agent'; toolUseId: string }
+  /** The agenX read the scout's report: the note and the map for the dashboard. */
+  | { type: 'search-end'; status: 'done' | 'failed'; note?: string; found?: SearchFound }
+  /** The person picked another model for the search on the dashboard: the current one stops and is redone. */
+  | { type: 'search-model'; model: Model }
   /** An agent's default for a band changed (saved from the dashboard): its steps and its proposal follow. */
   | { type: 'agent-base'; name: string; band: Band; base: Tier }
 )

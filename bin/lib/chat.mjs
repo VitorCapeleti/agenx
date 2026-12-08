@@ -25,7 +25,7 @@ export const agentsOf = run => [...new Set((run?.steps ?? []).map(s => s.agent?.
 
 /** The run's participants: the agenX, the person, and every brain agent its steps run as. */
 export function participants(run) {
-  return [CHAT_AGENX, CHAT_PERSON, ...agentsOf(run)]
+  return [CHAT_AGENX, CHAT_PERSON, ...(run?.search ? ['Scout'] : []), ...agentsOf(run).filter(n => !(run?.search && n === 'Scout'))]
 }
 
 /** A name as the run knows it (`dev` → `Dev`), or null. */
@@ -35,7 +35,7 @@ export function canonical(run, name) {
 }
 
 /** Whether an agent has a step running now: a DM to it waits in its inbox; else the agenX answers. */
-export const isWorking = (run, name) => (run?.steps ?? []).some(s => s.agent?.name === name && s.status === 'running')
+export const isWorking = (run, name) => (name === 'Scout' && run?.search?.status === 'running' && Boolean(run.search.agentId)) || (run?.steps ?? []).some(s => s.agent?.name === name && s.status === 'running')
 
 export const threadOf = m => (typeof m.thread === 'string' && m.thread ? m.thread : CANAL)
 

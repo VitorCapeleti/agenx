@@ -71,6 +71,11 @@
         <div id="set-mode" class="segmented" role="radiogroup" aria-label="Modo padrão"></div>
         <p class="muted small">Auto: o agenX escolhe pela tarefa. Os outros fixam o effort e o tamanho do fluxo.</p>
       </div>
+      <div class="set-block">
+        <span class="set-label">Modelo da busca</span>
+        <div id="set-search" class="segmented" role="radiogroup" aria-label="Modelo da busca antes do plano"></div>
+        <p class="muted small">O Scout mapeia o repositório antes do plano neste modelo; dá para trocar na hora, na aba Fluxo.</p>
+      </div>
       <p class="muted small set-foot">Fica no config.json do agenX; vale a partir da próxima tarefa.</p>
     </section>
 
@@ -194,6 +199,44 @@
                 <button id="start-submit" class="btn btn-primary" type="submit">Iniciar com o agenX</button>
               </div>
             </form>
+          </section>
+
+          <section id="search" class="search-phase" hidden>
+            <div class="panel search-hero">
+              <div class="search-hero-main">
+                <div class="eyebrow">Fase de busca · antes do plano</div>
+                <h1 id="search-goal"></h1>
+                <p id="search-hint" class="muted"></p>
+              </div>
+              <div class="search-hero-side">
+                <span id="search-status" class="status-badge"></span>
+                <span id="search-clock" class="search-clock mono"></span>
+              </div>
+            </div>
+            <ol id="search-track" class="search-track" aria-label="Antes do fluxo"></ol>
+            <div class="search-grid">
+              <div class="panel search-scout">
+                <div class="search-scout-head">
+                  <span id="search-face" class="search-face"></span>
+                  <div>
+                    <strong>Scout</strong>
+                    <span id="search-tier" class="muted small"></span>
+                  </div>
+                  <span id="search-radar" class="radar" aria-hidden="true"><i></i><i></i><i></i></span>
+                </div>
+                <div id="search-now" class="search-now"></div>
+                <div id="search-stats" class="search-stats"></div>
+                <div class="search-model">
+                  <span class="eyebrow">Modelo da busca</span>
+                  <div id="search-models" class="seg" role="radiogroup" aria-label="Modelo da busca"></div>
+                  <p id="search-model-hint" class="muted small"></p>
+                </div>
+              </div>
+              <div class="panel search-feed">
+                <div class="search-feed-head"><span id="search-feed-title" class="eyebrow"></span><span id="search-feed-count" class="muted small"></span></div>
+                <div id="search-feed" class="search-feed-body"></div>
+              </div>
+            </div>
           </section>
 
           <section id="empty" class="panel empty" hidden>
