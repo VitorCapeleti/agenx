@@ -5146,12 +5146,26 @@ body {
   }
 }
 
-/* Open layout: repositories side by side across the window, their sessions flowing inside. */
+/* Open layout: repositories side by side across the window, their sessions flowing inside.
+   When one more column does not fit, the row scrolls sideways instead of wrapping. */
+#view-sessions {
+  min-width: 0;
+}
 #sessions-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(min(100%, 460px), 1fr);
   align-items: start;
   gap: 18px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  padding-bottom: 8px;
+}
+#sessions-grid > .repo-group {
+  scroll-snap-align: start;
 }
 #sessions-grid > .repo-group {
   grid-column: auto;
