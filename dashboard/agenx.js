@@ -49,6 +49,13 @@ addEventListener('pointermove', e => {
 })
 
 const all = new Set()
+/** Which mascots are on screen: the others are not drawn. */
+const screen = new IntersectionObserver(entries => {
+  for (const e of entries) {
+    const me = mounted.get(e.target)
+    if (me) me.isOnScreen = e.isIntersecting
+  }
+})
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
 /** Mounts a mascot on `canvas`. Options: state, color (hex), eyes (false for a plain hologram). */
@@ -59,6 +66,7 @@ export function agenx(canvas, { state = 'idle', color = PURPLE, eyes = true, sti
     color,
     eyes,
     still,
+    isOnScreen: true,
     nextBlink: performance.now() + 1500 + Math.random() * 3000,
     pokeAt: -1e4,
     sparks: [],
@@ -77,6 +85,7 @@ export function agenx(canvas, { state = 'idle', color = PURPLE, eyes = true, sti
   canvas.addEventListener('click', () => me.poke())
   all.add(me)
   mounted.set(canvas, me)
+  screen.observe(canvas)
   return me
 }
 
@@ -90,7 +99,12 @@ export function agenxOn(canvas, { state = 'idle', color = PURPLE, eyes = true } 
   me.state = state
   me.color = color
   me.eyes = eyes
-  if (!all.has(me)) all.add(me)
+  if (!all.has(me)) {
+    all.add(me)
+    me.seenAt = undefined
+    me.isOnScreen = true
+    screen.observe(canvas)
+  }
   return me
 }
 
@@ -99,13 +113,23 @@ export function agenxCanvas(className = '', opts = {}) {
   const c = document.createElement('canvas')
   if (className) c.className = className
   c.setAttribute('aria-hidden', 'true')
-  agenx(c, opts)
+  const me = agenx(c, opts)
+  // A redraw keeps the canvas on the page and passes it this one's state (see patch in dom.js).
+  c.__adopt = old => {
+    forget(me)
+    agenxOn(old, opts)
+  }
   return c
+}
+
+function forget(me) {
+  all.delete(me)
+  screen.unobserve(me.canvas)
 }
 
 function draw(me, t) {
   const { canvas } = me
-  if (!canvas.isConnected || canvas.offsetParent === null) return
+  if (!me.isOnScreen || !canvas.isConnected || canvas.offsetParent === null) return
   const size = canvas.clientWidth
   const ratio = Math.min(2, devicePixelRatio || 1)
   const px = Math.round(size * ratio)
@@ -390,7 +414,7 @@ function loop(t) {
     if (me.canvas.isConnected) {
       me.seenAt = t
       draw(me, t)
-    } else if (t - (me.seenAt ?? t) > 3000) all.delete(me)
+    } else if (t - (me.seenAt ?? t) > 3000) forget(me)
     else me.seenAt ??= t
   }
   requestAnimationFrame(loop)

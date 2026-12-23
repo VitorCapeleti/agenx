@@ -169,5 +169,5 @@ test('status and the dashboard name the run’s repo agent', async () => {
 })
 
 test('the page and its files are served', async () => {
-  for (const path of ['/', '/app.js', '/styles.css', '/agenx.js', '/bots.js', '/fonts/fonts.css', '/fonts/fredoka-latin.woff2', '/holo.js', '/quotes.js', '/brain.js', '/markdown.js', '/brain-holo.js', '/team.js']) assert.equal((await fetch(`${BASE}${path}`)).status, 200, path)
+  for (const path of ['/', '/app.js', '/styles.css', '/agenx.js', '/bots.js', '/dom.js', '/fonts/fonts.css', '/fonts/fredoka-latin.woff2', '/holo.js', '/quotes.js', '/brain.js', '/markdown.js', '/brain-holo.js', '/team.js']) assert.equal((await fetch(`${BASE}${path}`)).status, 200, path)
 })

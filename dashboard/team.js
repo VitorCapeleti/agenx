@@ -4,22 +4,10 @@
 
 import { agenxCanvas } from './agenx.js'
 import { botSvg, teamColors } from './bots.js'
+import { el, patchChildren } from './dom.js'
 import { blocks } from './markdown.js'
 
 const $ = id => document.getElementById(id)
-
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag)
-  for (const [k, v] of Object.entries(props)) {
-    if (v === undefined || v === null || v === false) continue
-    if (k === 'class') node.className = v
-    else if (k === 'style') node.style.cssText = v
-    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v)
-    else node.setAttribute(k, v === true ? '' : v)
-  }
-  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c))
-  return node
-}
 
 const AGENX = 'agenX'
 const PERSON = 'Você'
@@ -42,6 +30,9 @@ const time = ms => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', m
 const threadOf = m => (typeof m.thread === 'string' && m.thread ? m.thread : CANAL)
 const isDone = s => s.status === 'done' || s.status === 'skipped' || s.status === 'failed'
 
+/** Items a conversation opens with, and how many more each scroll to its top brings. */
+const PAGE = 60
+
 const T = {
   sid: '',
   run: null,
@@ -58,6 +49,10 @@ const T = {
   listDrawn: '',
   pending: 0,
   lastCount: 0,
+  /** How many of the conversation's items are on the page; older ones come as the person scrolls up. */
+  shown: PAGE,
+  hiddenCount: 0,
+  isPaging: false,
   toast: () => {},
   onApprove: () => {},
   onShowFlow: () => {},
@@ -120,6 +115,7 @@ export function face(name, size = 34, run = T.run) {
   if (name === AGENX) return el('span', { class: 'coord-face', style: `--s:${size}px`, 'aria-hidden': 'true' }, agenxCanvas('uhead', { state: coordState(run) }))
   if (name === PERSON) return el('span', { class: 'person-face', style: `--s:${size}px`, 'aria-hidden': 'true' }, 'EU')
   const svg = svgEl(botSvg(name, huesFor(run)[name]))
+  svg.__atom = `${name}:${huesFor(run)[name]}:${size}`
   svg.classList.add('mascot')
   svg.style.setProperty('--s', `${size}px`)
   return svg
@@ -305,9 +301,9 @@ function bubble(m, small = false) {
 /** A row that opens and closes, remembering it across redraws. */
 function fold(key, isOpenByDefault, summary, content) {
   const isOpen = T.open[key] ?? isOpenByDefault
-  const d = el('details', { class: 'tm-fold', open: isOpen }, el('summary', {}, el('span', { class: 'chev', 'aria-hidden': 'true' }, '›'), summary), content)
-  d.addEventListener('toggle', () => (T.open[key] = d.open))
-  return d
+  // Only a click counts as the person's choice; a row that opened by itself also closes by itself.
+  const remember = e => (T.open[key] = !e.currentTarget.parentNode.open)
+  return el('details', { class: 'tm-fold', open: isOpen }, el('summary', { onclick: remember }, el('span', { class: 'chev', 'aria-hidden': 'true' }, '›'), summary), content)
 }
 
 function stepRow(s) {
@@ -407,7 +403,7 @@ function actionsOf(name) {
 }
 
 /** A run of actions with no message between them: the agent thinking out loud. Open while it goes on. */
-function thoughtItem(name, group, isLive) {
+function thoughtItem(name, key, group, isLive) {
   const first = group[0]
   const last = group.at(-1)
   const span = first.at === last.at ? time(first.at) : `${time(first.at)}–${time(last.at)}`
@@ -416,7 +412,7 @@ function thoughtItem(name, group, isLive) {
     { class: `tm-row tm-think${isLive ? ' is-live' : ''}` },
     face(name, 34),
     fold(
-      `think:${name}:${first.at}`,
+      `think:${name}:${key}`,
       isLive,
       [el('b', {}, isLive ? 'pensando…' : 'pensou'), ` · ${group.length} ${group.length === 1 ? 'ação' : 'ações'} · ${span}`, isLive ? el('span', { class: 'typing', 'aria-hidden': 'true' }, el('i'), el('i'), el('i')) : null],
       el(
@@ -429,9 +425,20 @@ function thoughtItem(name, group, isLive) {
   )
 }
 
+/** What a message looks like besides its own text: redrawn only when this changes. */
+function messageSig(m) {
+  const step = isAgent(m.from) && m.from !== PERSON ? stepOf(T.run, m.from) : null
+  const who = m.from === AGENX ? coordState(T.run) : `${step?.model}/${step?.effort}/${step?.mode}:${huesFor(T.run)[m.from]}`
+  const ask = m.ask ? `${answerOf(m.id)?.id ?? ''}:${Date.now() <= m.ask.deadline}` : ''
+  return `${who}|${ask}|${T.participants.join(',')}`
+}
+/** What a step's row shows (not its log, which grows with every action). */
+const stepsSig = steps => JSON.stringify(steps.map(s => [s.id, s.title, s.status, s.mode, s.model, s.effort, s.startedAt, s.endedAt, s.note, nameOfStep(s), huesFor(T.run)[nameOfStep(s)]])) + coordState(T.run)
+const messageItem = m => ({ key: `m:${m.id}`, sig: messageSig(m), at: m.at, msg: m, node: () => (m.ask ? askCard(m) : bubble(m)) })
+
 /** An agent's DM: the person's and its messages, with its actions between them as its thoughts. */
 function dmItems(name) {
-  const msgs = inThread(name).filter(m => !m.answer).map(m => ({ at: m.at, msg: m, node: () => (m.ask ? askCard(m) : bubble(m)) }))
+  const msgs = inThread(name).filter(m => !m.answer).map(messageItem)
   const acts = isAgent(name) ? actionsOf(name) : name === AGENX ? agenxActs() : []
   const out = []
   let i = 0
@@ -446,7 +453,9 @@ function dmItems(name) {
     const isLast = i >= msgs.length && j >= acts.length
     const tail = group.at(-1)
     const isLive = isLast && (tail.step ? tail.step.status === 'running' : Boolean(T.run?.agenxBusy))
-    out.push({ at: group[0].at, node: () => thoughtItem(name, group, isLive) })
+    // Between which messages it stands, not its first action: old actions leave the log as new ones come.
+    const key = `think:${i ? msgs[i - 1].key : 'start'}`
+    out.push({ key, sig: `${group[0].at}:${tail.at}:${group.length}:${isLive}`, at: group[0].at, node: () => thoughtItem(name, key, group, isLive) })
   }
   return out
 }
@@ -463,13 +472,13 @@ function canalItems() {
   const run = T.run
   const since = T.divider[CANAL] ?? Infinity
   const out = []
-  if (run?.search) out.push({ at: run.search.startedAt ?? 0, node: () => searchItem(run) })
-  if (run && run.revision > 0) out.push({ at: run.createdAt ?? 0, node: () => planItem(run) })
+  if (run?.search) out.push({ key: 'search', at: run.search.startedAt ?? 0, node: () => searchItem(run) })
+  if (run && run.revision > 0) out.push({ key: `plan:${run.revision}`, sig: `${run.status}:${run.goal}:${stepsSig(run.steps)}`, at: run.createdAt ?? 0, node: () => planItem(run) })
   const waves = [...new Set((run?.steps ?? []).map(s => s.wave))].sort((a, b) => a - b)
   for (const w of waves) {
     const steps = run.steps.filter(s => s.wave === w && s.mode !== 'inline')
     if (steps.length && run.steps.filter(s => s.wave === w).every(isDone) && steps.some(s => s.startedAt)) {
-      out.push({ at: Math.max(...steps.map(s => s.endedAt ?? 0)), node: () => waveItem(w, steps) })
+      out.push({ key: `wave:${w}`, sig: stepsSig(steps), at: Math.max(...steps.map(s => s.endedAt ?? 0)), node: () => waveItem(w, steps) })
     }
   }
   const msgs = inThread(CANAL).filter(m => !m.answer)
@@ -480,12 +489,13 @@ function canalItems() {
       while (j + 1 < msgs.length && isBetweenAgents(msgs[j + 1])) j++
       if (j > i) {
         const group = msgs.slice(i, j + 1)
-        out.push({ at: m.at, msg: m, node: () => talkItem(group, group.some(g => g.at > since)) })
+        const hasNew = group.some(g => g.at > since)
+        out.push({ key: `talk:${m.id}`, sig: `${group.length}:${hasNew}:${messageSig(m)}`, at: m.at, msg: m, node: () => talkItem(group, hasNew) })
         i = j
         continue
       }
     }
-    out.push({ at: m.at, msg: m, node: () => (m.ask ? askCard(m) : bubble(m)) })
+    out.push(messageItem(m))
   }
   return out.sort((a, b) => a.at - b.at)
 }
@@ -554,7 +564,7 @@ function conv(thread) {
   const tag = thread === CANAL ? `${agentsOf(T.run).length + 2} participantes` : thread === AGENX ? 'Coordenador' : ROLE_TAG[step?.role] ?? step?.role ?? 'Agente'
   return el(
     'button',
-    { type: 'button', class: `tconv${thread === T.thread ? ' on' : ''}`, onclick: () => select(thread), 'aria-current': thread === T.thread ? 'true' : 'false' },
+    { key: `conv:${thread}`, type: 'button', class: `tconv${thread === T.thread ? ' on' : ''}`, onclick: () => select(thread), 'aria-current': thread === T.thread ? 'true' : 'false' },
     el('span', { class: 'tconv-av' }, avatar, isAgentThread ? el('span', { class: `tdot is-${stateOf(thread).kind}`, title: stateOf(thread).text }) : null),
     el(
       'span',
@@ -575,8 +585,9 @@ function drawList() {
   $('team-unread-count').hidden = !total
   $('team-filter-all').classList.toggle('on', T.filter === 'all')
   $('team-filter-unread').classList.toggle('on', T.filter === 'unread')
-  list.replaceChildren(
-    ...[
+  patchChildren(
+    list,
+    [
       el('div', { class: 'tgroup' }, el('span', {}, 'Esta sessão')),
       ...[CANAL, AGENX].filter(keep).map(conv),
       agents.length ? el('div', { class: 'tgroup' }, el('span', {}, 'Agentes da run'), el('span', {}, 'DM')) : null,
@@ -617,41 +628,84 @@ function emptyText() {
   return `Converse direto com ${T.thread}. Enquanto ele trabalha, as ações dele aparecem aqui como pensamentos, e a sua mensagem chega logo depois da ação em que ele está; parado, o agenX responde por ele.`
 }
 
+/** Which items go on the page: the newest, and all the person already scrolled up to while they read there. */
+function windowOf(items, isFollowing, box) {
+  let start = Math.max(0, items.length - T.shown)
+  if (!isFollowing && box.dataset.thread === T.thread) {
+    const first = items.findIndex(it => it.key === box.dataset.first)
+    if (first >= 0) start = Math.min(start, first)
+  }
+  T.hiddenCount = start
+  return items.slice(start)
+}
+
 function drawConversation(force) {
   const box = $('team-msgs')
-  const items = T.thread === CANAL ? canalItems() : dmItems(T.thread)
+  const all = T.thread === CANAL ? canalItems() : dmItems(T.thread)
   const live = T.thread === CANAL ? liveArea(null) : T.thread === AGENX || actionsOf(T.thread).length ? [] : liveArea(T.thread)
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60
-  const top = box.scrollTop
-  const since = T.divider[T.thread] ?? Infinity
-  const nodes = []
-  let prev = 0
-  let isDividerDrawn = false
-  for (const it of items) {
-    const day = dayLine(it.at, prev)
-    if (day) nodes.push(day)
-    if (!isDividerDrawn && it.msg && it.msg.from !== PERSON && it.at > since) {
-      nodes.push(el('div', { class: 'tm-new' }, 'NOVAS'))
-      isDividerDrawn = true
-    }
-    nodes.push(it.node())
-    prev = it.at
-  }
-  if (!items.length) nodes.push(el('p', { class: 'tm-empty muted' }, emptyText()))
-  nodes.push(...live)
-  box.replaceChildren(...nodes)
+  const mineLast = inThread(T.thread).at(-1)?.from === PERSON
   const count = inThread(T.thread).length
   const fresh = Math.max(0, count - T.lastCount)
-  const mineLast = inThread(T.thread).at(-1)?.from === PERSON
-  if (force || atBottom || mineLast) {
+  const isFollowing = !T.isPaging && (force || atBottom || (mineLast && fresh > 0))
+  if (box.dataset.thread !== T.thread || box.dataset.sid !== T.sid) box.replaceChildren()
+  if (isFollowing) T.shown = PAGE
+  const items = windowOf(all, isFollowing, box)
+  box.dataset.sid = T.sid
+  box.dataset.thread = T.thread
+  box.dataset.first = items[0]?.key ?? ''
+  const drawn = new Map([...box.children].map(n => [n.__key, n]))
+  const since = T.divider[T.thread] ?? Infinity
+  const isNew = it => it.msg && it.msg.from !== PERSON && it.at > since
+  const nodes = []
+  const add = (key, node) => {
+    node.__key = key
+    nodes.push(node)
+  }
+  if (T.hiddenCount) add('older', el('button', { type: 'button', class: 'btn btn-small tm-older', onclick: showOlder }, `Mostrar anteriores (${T.hiddenCount})`))
+  let prev = 0
+  // With its first new message further up, the divider is up there too.
+  let isDividerDrawn = all.slice(0, T.hiddenCount).some(isNew)
+  for (const it of items) {
+    const day = dayLine(it.at, prev)
+    if (day) add(`day:${it.key}`, day)
+    if (!isDividerDrawn && isNew(it)) {
+      add('new', el('div', { class: 'tm-new' }, 'NOVAS'))
+      isDividerDrawn = true
+    }
+    const old = drawn.get(it.key)
+    if (old && it.sig !== undefined && old.__sig === it.sig) nodes.push(old)
+    else {
+      const node = it.node()
+      node.__sig = it.sig
+      add(it.key, node)
+    }
+    prev = it.at
+  }
+  if (!items.length) add('empty', el('p', { class: 'tm-empty muted' }, emptyText()))
+  live.forEach((node, i) => add(`live:${i}`, node))
+  patchChildren(box, nodes)
+  if (isFollowing) {
     box.scrollTop = box.scrollHeight
     T.pending = 0
   } else {
-    box.scrollTop = top
     T.pending += fresh
   }
   T.lastCount = count
   drawJump()
+}
+
+/** Brings the previous page of the conversation, keeping what the person reads where it is. */
+function showOlder() {
+  if (!T.hiddenCount) return
+  const box = $('team-msgs')
+  const fromEnd = box.scrollHeight - box.scrollTop
+  T.shown = box.dataset.first ? (T.thread === CANAL ? canalItems() : dmItems(T.thread)).length - T.hiddenCount + PAGE : PAGE
+  box.dataset.first = ''
+  T.isPaging = true
+  drawConversation(false)
+  T.isPaging = false
+  box.scrollTop = box.scrollHeight - fromEnd
 }
 
 function drawJump() {
@@ -676,12 +730,14 @@ function drawApproval() {
 }
 
 function draw(force = false) {
-  if (!T.run) return
-  const key = `${T.sid}:${T.thread}:${T.filter}:${T.messages.length}:${T.messages.at(-1)?.id ?? ''}:${T.run.updatedAt}:${T.isVisible}`
+  // Off screen there is nothing to draw: coming back to the tab draws it whole.
+  if (!T.run || !T.isVisible) return
+  const acts = T.thread === AGENX ? `${T.run.agenxLog?.at(-1)?.at}:${T.run.agenxBusy}` : ''
+  const key = `${acts}:${T.sid}:${T.thread}:${T.filter}:${T.messages.length}:${T.messages.at(-1)?.id ?? ''}:${T.run.updatedAt}:${T.isVisible}`
   if (!force && key === T.drawn) return
   T.drawn = key
   drawApproval()
-  $('team-head').replaceChildren(...head())
+  patchChildren($('team-head'), head())
   drawConversation(force)
   drawComposer()
   markSeen()
@@ -694,6 +750,7 @@ function select(thread) {
   T.divider[thread] = T.seen[thread] ?? 0
   T.lastCount = 0
   T.pending = 0
+  T.shown = PAGE
   draw(true)
   $('team-input').focus()
 }
@@ -708,6 +765,7 @@ export function renderTeam({ sid, run, chat, participants, isAlive, isVisible })
     T.drawn = ''
     T.lastCount = 0
     T.pending = 0
+    T.shown = PAGE
     T.messages = Array.isArray(chat) ? chat : []
     loadSeen()
     T.divider[CANAL] = T.seen[CANAL] ?? 0
@@ -864,6 +922,7 @@ export function mountTeam({ toast, onApprove, onShowFlow }) {
   }
   $('team-msgs').addEventListener('scroll', () => {
     const box = $('team-msgs')
+    if (T.hiddenCount && box.scrollTop < 120) showOlder()
     if (T.pending && box.scrollHeight - box.scrollTop - box.clientHeight < 60) {
       T.pending = 0
       drawJump()

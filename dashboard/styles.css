@@ -5610,3 +5610,9 @@ body {
   color: var(--accent-text);
   background: var(--accent-soft);
 }
+
+/* the older part of a long conversation, one page at a time */
+.tm-older {
+  align-self: center;
+  flex: none;
+}

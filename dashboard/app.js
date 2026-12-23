@@ -3,6 +3,7 @@ import { drawAllHolos } from './holo.js'
 import { face, mountTeam, renderTeam, unreadTotal } from './team.js'
 import { lineFor, momentOf } from './quotes.js'
 import { agenxOn } from './agenx.js'
+import { el, patchChildren } from './dom.js'
 
 const $ = id => document.getElementById(id)
 
@@ -62,21 +63,6 @@ const STATUS_PT = {
 const STEP_PT = { pending: '○ pendente', running: '◉ rodando', done: '● feita', failed: '✖ falhou', skipped: '⊘ pulada' }
 const TIER_VAR = { haiku: 'var(--haiku)', sonnet: 'var(--sonnet)', opus: 'var(--opus)' }
 
-
-/** Builds an element; strings become text, never HTML. */
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag)
-  for (const [k, v] of Object.entries(props)) {
-    if (v === undefined || v === null || v === false) continue
-    if (k === 'class') node.className = v
-    else if (k === 'style') node.style.cssText = v
-    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v)
-    else if (k in node && typeof v !== 'string') node[k] = v
-    else node.setAttribute(k, v === true ? '' : v)
-  }
-  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c))
-  return node
-}
 
 const isTerminal = s => s === 'done' || s === 'failed' || s === 'cancelled'
 const isApproved = r => r.approval && r.approval.revision === r.revision
@@ -314,6 +300,7 @@ function sessionCard(s, kind) {
   return el(
     'article',
     {
+      key: s.sessionId,
       class: `scard ${isCompact ? 'compact' : kind} ${s.isAlive ? 'alive' : 'closed'} ${s.ai ? 'has-ai' : 'no-ai'} ${run ? `run-${run.status}` : 'no-run'} ${s.sessionId === S.sid && S.view === 'flow' ? 'selected' : ''}`,
       style: `--ai:${s.ai ? s.ai.color : NEUTRAL}`,
       tabindex: '0',
@@ -363,7 +350,7 @@ function repoGroups(active) {
     const running = list.filter(isRunning).length
     return el(
       'section',
-      { class: `repo-group ${ai ? 'has-ai' : 'no-ai'}`, style: `--ai:${ai ? ai.color : NEUTRAL}` },
+      { key: `repo:${key}`, class: `repo-group ${ai ? 'has-ai' : 'no-ai'}`, style: `--ai:${ai ? ai.color : NEUTRAL}` },
       el(
         'header',
         { class: 'repo-head' },
@@ -389,17 +376,17 @@ function renderLists() {
   $('count-done').textContent = String(finished.length)
   $('count-running').textContent = String(running.length)
   if (S.view === 'sessions') {
-    $('sessions-grid').replaceChildren(...repoGroups(active))
+    patchChildren($('sessions-grid'), repoGroups(active))
     $('sessions-empty').hidden = active.length > 0
     const repos = new Set(active.map(s => s.repo?.key).filter(Boolean)).size
     $('sessions-caption').textContent = active.length ? `${active.length} aberta(s) em ${repos} repositório(s) · ${running.length} com fluxo em andamento` : ''
   }
   if (S.view === 'finished') {
-    $('finished-grid').replaceChildren(...finished.map(s => sessionCard(s, 'finished')))
+    patchChildren($('finished-grid'), finished.map(s => sessionCard(s, 'finished')))
     $('finished-empty').hidden = finished.length > 0
     $('finished-caption').textContent = finished.length ? `${finished.length} sessão(ões) encerrada(s) em que o agenX trabalhou` : ''
   }
-  $('rail-list').replaceChildren(...running.map(s => sessionCard(s, 'rail')))
+  patchChildren($('rail-list'), running.map(s => sessionCard(s, 'rail')))
   renderNavPops(active, finished, running)
   $('rail-empty').hidden = running.length > 0
 }
@@ -422,9 +409,9 @@ function navRows(list, max = 7) {
 function renderNavPops(active, finished, running) {
   for (const [id, n] of [['count-alive', active.length], ['count-done', finished.length]]) $(id).toggleAttribute('data-zero', n === 0)
   $('pop-sessions-meta').textContent = active.length ? `${active.length} aberta(s) · ${running.length} com fluxo` : ''
-  $('pop-sessions').replaceChildren(...(active.length ? navRows(active) : [el('div', { class: 'navpop-note' }, 'Nenhuma sessão aberta')]))
+  patchChildren($('pop-sessions'), active.length ? navRows(active) : [el('div', { class: 'navpop-note' }, 'Nenhuma sessão aberta')])
   $('pop-finished-meta').textContent = finished.length ? `${finished.length}` : ''
-  $('pop-finished').replaceChildren(...(finished.length ? navRows(finished) : [el('div', { class: 'navpop-note' }, 'Nada encerrado ainda')]))
+  patchChildren($('pop-finished'), finished.length ? navRows(finished) : [el('div', { class: 'navpop-note' }, 'Nada encerrado ainda')])
   $('pop-brain').replaceChildren(el('div', { class: 'navpop-note' }, 'As notas, os agentes e o grafo do cérebro'))
 }
 
@@ -591,9 +578,18 @@ async function sendTask(body) {
   }
 }
 
-function apply({ run, isAlive, agent, chat, participants }) {
-  S.run = run
+/** The chat with the messages that arrived since: the stream sends it whole once, then only what is new. */
+const CHAT_SHOWN = 800
+function withNew(chat, fresh) {
+  const ids = new Set(chat.map(m => m.id))
+  return [...chat, ...fresh.filter(m => !ids.has(m.id))].sort((a, b) => a.at - b.at).slice(-CHAT_SHOWN)
+}
+
+function apply({ run, isAlive, agent, chat, chatNew, participants }) {
+  // A command's answer has no mirror of the terminal: keep the one on screen until the stream's next.
+  S.run = run && S.run && run.agenxLog === undefined ? { ...run, agenxLog: S.run.agenxLog, agenxBusy: S.run.agenxBusy } : run
   if (chat !== undefined) S.chat = chat
+  else if (chatNew) S.chat = withNew(S.chat, chatNew)
   if (participants !== undefined) S.participants = participants
   // The session's own heartbeat says whether it is open; the run's says whether the flow answers.
   S.isAlive = Boolean(sessionOf(S.sid)?.isAlive || isAlive)
@@ -868,7 +864,7 @@ function renderJourney(run) {
       el('div', { class: 'flag' }, run.status === 'done' ? '🏁' : '⚑'),
     ),
   )
-  $('stations').replaceChildren(...nodes)
+  patchChildren($('stations'), nodes)
   const { done, total } = { done: run.steps.filter(s => s.status === 'done').length, total: run.steps.length }
   $('journey-caption').textContent = `${done} de ${total} etapas · ${stations.length} onda(s)`
 
@@ -969,7 +965,7 @@ function renderTable(run) {
     const role = meta.roles[s.role]?.label ?? s.role
     return el(
       'tr',
-      { class: isLocked ? 'locked' : '' },
+      { key: s.id, class: isLocked ? 'locked' : '' },
       el(
         'td',
         {},
@@ -1052,7 +1048,7 @@ function renderTable(run) {
       el('td', {}, el('button', { class: 'icon-btn', title: 'Remover etapa', 'aria-label': `Remover ${s.id}`, disabled: isLocked, onclick: () => post({ type: 'remove-step', stepId: s.id }) }, '✕')),
     )
   })
-  $('flow-body').replaceChildren(...rows)
+  patchChildren($('flow-body'), rows)
   const lockAdd = isTerminal(run.status)
   const pick = $('add-agent')
   const chosen = pick.value

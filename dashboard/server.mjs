@@ -18,7 +18,7 @@ import { CANAL, agentsOf, answerAsk, chatFile, isWorking, mentions, participants
 const DIR = dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.AGENX_PORT) || Number(readConfig().port) || 4477
 const IDLE_MS = 30 * 60_000
-const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/agenx.js': 'agenx.js', '/bots.js': 'bots.js', '/fonts/fonts.css': 'fonts/fonts.css', '/holo.js': 'holo.js', '/brain.js': 'brain.js', '/markdown.js': 'markdown.js', '/brain-holo.js': 'brain-holo.js', '/team.js': 'team.js', ...Object.fromEntries(['figtree', 'fredoka', 'jetbrains-mono'].flatMap(f => ['latin', 'latin-ext'].map(s => [`/fonts/${f}-${s}.woff2`, `fonts/${f}-${s}.woff2`]))) }
+const STATIC = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/agenx.js': 'agenx.js', '/bots.js': 'bots.js', '/dom.js': 'dom.js', '/fonts/fonts.css': 'fonts/fonts.css', '/holo.js': 'holo.js', '/brain.js': 'brain.js', '/markdown.js': 'markdown.js', '/brain-holo.js': 'brain-holo.js', '/team.js': 'team.js', ...Object.fromEntries(['figtree', 'fredoka', 'jetbrains-mono'].flatMap(f => ['latin', 'latin-ext'].map(s => [`/fonts/${f}-${s}.woff2`, `fonts/${f}-${s}.woff2`]))) }
 /** agenX's lines live in core/ for the mod too; the browser gets them with the types stripped. */
 const QUOTES = (() => {
   try {
@@ -38,14 +38,16 @@ const streams = new Set()
 
 // ---------------------------------------------------------------- the sessions list, shared by every open tab
 
-let sessions = { at: 0, json: '[]', list: [] }
+let sessions = { at: 0, json: '[]', shape: '', list: [] }
 const sessionStreams = new Set()
 
 function refreshSessions() {
   const list = listSessions()
   const text = JSON.stringify(list)
-  const isChanged = text !== sessions.json
-  sessions = { at: Date.now(), json: text, list }
+  // An open session's heartbeat moves `lastSeen` every few seconds: alone, it is no news.
+  const shape = JSON.stringify(list.map(s => (s.isAlive ? { ...s, lastSeen: null } : s)))
+  const isChanged = shape !== sessions.shape
+  sessions = { at: Date.now(), json: text, shape, list }
   if (isChanged) for (const res of sessionStreams) res.write(`event: sessions\ndata: ${text}\n\n`)
 }
 
@@ -225,6 +227,15 @@ async function postChatMessage(req, res, sid) {
 function stream(req, res, sid) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
   let last = ''
+  let sent = null
+  // The chat goes whole once, then only its new messages; whole again when it is another run's chat.
+  const news = ({ chat, ...rest }) => {
+    const before = sent
+    sent = { ids: new Set(chat.map(m => m.id)), last: chat.at(-1)?.id }
+    if (!before || (before.last !== undefined && !sent.ids.has(before.last))) return { ...rest, chat }
+    const chatNew = chat.filter(m => !before.ids.has(m.id))
+    return chatNew.length ? { ...rest, chatNew } : rest
+  }
   const send = () => {
     let stamp = ''
     try {
@@ -234,7 +245,7 @@ function stream(req, res, sid) {
     }
     if (stamp === last) return
     last = stamp
-    res.write(`event: run\ndata: ${JSON.stringify(snapshot(sid))}\n\n`)
+    res.write(`event: run\ndata: ${JSON.stringify(news(snapshot(sid)))}\n\n`)
   }
   send()
   const tick = setInterval(send, 400)
@@ -401,6 +412,8 @@ server.listen(PORT, '127.0.0.1', () => {
 // A browser may try `localhost` on IPv6 first: answer on ::1 too, where the machine has it.
 const server6 = createServer((req, res) => server.emit('request', req, res))
 server6.on('error', () => {})
+// A client that was busy for a few seconds finds its connection still open.
+for (const s of [server, server6]) s.keepAliveTimeout = 65_000
 server6.listen(PORT, '::1')
 
 // Goes away by itself once nobody has looked for a while and no Claude Code session is open.
